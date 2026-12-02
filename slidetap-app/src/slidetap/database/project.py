@@ -74,6 +74,8 @@ class DatabaseProject(Base):
     status_updated: Mapped[datetime.datetime | None] = mapped_column(DateTime)
     """When the status last changed, kept by `slidetap.database.status_tracking`.
     None if unchanged since the column was added."""
+    status_message: Mapped[str | None] = mapped_column(String(512))
+    """Why an export of the project failed or was refused, None otherwise."""
     valid_attributes: Mapped[bool | None] = mapped_column(Boolean)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
     root_schema_uid: Mapped[UUID] = mapped_column(Uuid)
@@ -222,6 +224,7 @@ class DatabaseProject(Base):
             name=self.name,
             status=self.status,
             status_updated=self.status_updated,
+            status_message=self.status_message,
             valid_attributes=self.valid_attributes,
             attributes={
                 attribute.tag: attribute.model for attribute in self.attributes

@@ -500,6 +500,7 @@ class ProjectService:
             # Kept whatever the status is set to after: what was exported is out
             # there as it was.
             project.exported = datetime.datetime.now()
+            project.status_message = None
             self._logger.info(f"Project {project.uid} set as export complete.")
             session.commit()
             return project.model
@@ -518,6 +519,7 @@ class ProjectService:
                 )
                 raise NotAllowedActionError(error)
             project.status = ProjectStatus.EXPORTING
+            project.status_message = None
             self._logger.info(f"Project {project.uid} set as exporting.")
             session.commit()
             return project.model
@@ -526,7 +528,10 @@ class ProjectService:
         self,
         project: UUID | Project | DatabaseProject,
         session: Session | None = None,
+        message: str | None = None,
     ) -> Project:
+        """Set a project whose export failed back to completed, with a message
+        for the user."""
         with self._database_service.get_session(session) as session:
             project = self._database_service.get_project(session, project)
             if project.status != ProjectStatus.EXPORTING:
@@ -536,6 +541,7 @@ class ProjectService:
                 )
                 raise Exception(error)
             project.status = ProjectStatus.COMPLETED
+            project.status_message = message[:512] if message is not None else None
             self._logger.info(f"Project {project.uid} export reverted to completed.")
             session.commit()
             return project.model

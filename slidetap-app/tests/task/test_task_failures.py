@@ -255,7 +255,10 @@ class TestProcessMetadataExport:
 
         # Assert
         decoy.verify(
-            project_service.revert_export(Anything(), Anything()), times=reverted
+            project_service.revert_export(
+                Anything(), Anything(), message="Export failed: Outbox unreachable"
+            ),
+            times=reverted,
         )
 
 

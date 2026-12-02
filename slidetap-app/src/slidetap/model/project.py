@@ -36,6 +36,8 @@ class Project(CamelCaseBaseModel):
     status: ProjectStatus = ProjectStatus.IN_PROGRESS
     status_updated: datetime.datetime | None = None
     """When the status last changed, None if unchanged since this was added."""
+    status_message: str | None = None
+    """Why an export of the project failed or was refused, None otherwise."""
     valid_attributes: bool | None = None
     attributes: dict[str, AnyAttribute] = Field(default_factory=dict)
     private_attributes: dict[str, AnyAttribute] = Field(default_factory=dict)

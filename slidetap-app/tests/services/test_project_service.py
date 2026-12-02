@@ -303,3 +303,85 @@ class TestProjectService:
         # Assert
         assert result == project
         assert database_project.seed is None
+
+    @pytest.mark.parametrize(
+        ["message", "expected"],
+        [("Export failed: it broke", "Export failed: it broke"), (None, None)],
+    )
+    def test_revert_export_keeps_the_message(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        database_service: DatabaseService,
+        project: Project,
+        message: str | None,
+        expected: str | None,
+    ):
+        # Arrange
+        session = decoy.mock(cls=Session)
+        database_project = decoy.mock(cls=DatabaseProject)
+        database_project.status = ProjectStatus.EXPORTING
+        decoy.when(database_service.get_session(None)).then_enter_with(session)
+        decoy.when(database_service.get_project(session, project.uid)).then_return(
+            database_project
+        )
+        decoy.when(database_project.uid).then_return(project.uid)
+        decoy.when(database_project.model).then_return(project)
+
+        # Act
+        project_service.revert_export(project.uid, message=message)
+
+        # Assert
+        assert database_project.status == ProjectStatus.COMPLETED
+        assert database_project.status_message == expected
+
+    def test_revert_export_trims_the_message_to_the_column(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        database_service: DatabaseService,
+        project: Project,
+    ):
+        # Arrange
+        session = decoy.mock(cls=Session)
+        database_project = decoy.mock(cls=DatabaseProject)
+        database_project.status = ProjectStatus.EXPORTING
+        decoy.when(database_service.get_session(None)).then_enter_with(session)
+        decoy.when(database_service.get_project(session, project.uid)).then_return(
+            database_project
+        )
+        decoy.when(database_project.uid).then_return(project.uid)
+        decoy.when(database_project.model).then_return(project)
+
+        # Act
+        project_service.revert_export(project.uid, message="x" * 600)
+
+        # Assert
+        assert database_project.status_message == "x" * 512
+
+    def test_set_as_exporting_clears_the_message(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        database_service: DatabaseService,
+        project: Project,
+    ):
+        # Arrange
+        session = decoy.mock(cls=Session)
+        database_project = decoy.mock(cls=DatabaseProject)
+        database_project.status = ProjectStatus.COMPLETED
+        database_project.status_message = "Export failed: it broke"
+        decoy.when(database_service.get_session(None)).then_enter_with(session)
+        decoy.when(database_service.get_project(session, project.uid)).then_return(
+            database_project
+        )
+        decoy.when(database_project.completed).then_return(True)
+        decoy.when(database_project.uid).then_return(project.uid)
+        decoy.when(database_project.model).then_return(project)
+
+        # Act
+        project_service.set_as_exporting(project.uid)
+
+        # Assert
+        assert database_project.status == ProjectStatus.EXPORTING
+        assert database_project.status_message is None
