@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
 ### Added
 
 - Item grouping: `ItemGroupingPolicy` (`RootSchema.item_grouping`) with `minimum_count` and an optional `close_count`, worked out by the `ItemGrouper` that `SchemaInterface.item_grouper_of()` gives for the root. `ItemGroupingService` and `GET /api/projects/project/{uid}/groups` (optional `batchUid`) give the groups smallest first, marking those too small and listing items in no group. The client shows them in a project and a batch section, as a list and a grid. Groups that are too small can be removed, tagging their items "Group too small". `TableRequest.uids` and the `uids` and `compact` props of `ItemTable` limit a table to given items.

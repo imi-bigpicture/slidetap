@@ -1690,7 +1690,7 @@ wheels = [
 
 [[package]]
 name = "slidetap"
-version = "0.4.0rc1"
+version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },
@@ -1786,7 +1786,7 @@ dev = [
 
 [[package]]
 name = "slidetap-example"
-version = "0.4.0rc1"
+version = "0.4.0"
 source = { editable = "apps/example" }
 dependencies = [
     { name = "slidetap" },
