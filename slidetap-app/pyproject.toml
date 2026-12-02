@@ -1,6 +1,6 @@
 [project]
 name = "slidetap"
-version = "0.4.0rc1"
+version = "0.4.0"
 description = "App package for SlideTap"
 authors = [
     {name = "Erik O Gabrielsson", email = "erik.o.gabrielsson@sectra.com"}
