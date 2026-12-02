@@ -1038,7 +1038,9 @@ def process_metadata_export(
         refusal = schema_service.change_refusal(database_project)
         if refusal is not None:
             logger.warning(f"Project {project_id} is not exported: {refusal}.")
-            project_service.revert_export(database_project, session)
+            project_service.revert_export(
+                database_project, session, message=f"Not exported: {refusal}"
+            )
             return
         try:
             metadata_export_interface.export(
@@ -1051,7 +1053,9 @@ def process_metadata_export(
             logger.error(
                 f"Failed to export metadata for project {project_id}", exc_info=True
             )
-            project_service.revert_export(database_project, session)
+            project_service.revert_export(
+                database_project, session, message=f"Export failed: {exception}"
+            )
 
 
 @dishka_task(

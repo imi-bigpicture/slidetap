@@ -22,6 +22,8 @@ export interface Project {
   readonly status: ProjectStatus
   /** When the status last changed, null if unknown. */
   readonly statusUpdated: string | null
+  /** Why an export of the project failed or was refused, null otherwise. */
+  readonly statusMessage: string | null
   readonly validAttributes: boolean
   readonly schemaUid: string
   readonly datasetUid: string

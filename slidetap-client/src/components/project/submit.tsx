@@ -525,6 +525,9 @@ function Export({ project }: ExportProps): ReactElement {
       {submitProjectMutation.isError && (
         <Alert severity="error">{refusal(submitProjectMutation.error)}</Alert>
       )}
+      {mode === 'project' && project.statusMessage && (
+        <Alert severity="error">{project.statusMessage}</Alert>
+      )}
       {isNotValid && DisplayProjectValidation({ validation: validationQuery.data })}
     </Stack>
   )
