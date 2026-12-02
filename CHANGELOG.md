@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Requires wsidicomizer 0.32, wsidicom 0.37 and opentile 0.27, so libturbojpeg no longer needs to be installed.
+- Requires wsidicomizer 0.33, wsidicom 0.38 and opentile 0.28, so libturbojpeg no longer needs to be installed.
 - Replacing a project's identifiers with pseudonyms also clears every item's external identifier. An image that is not converted can then no longer be viewed or downloaded from its source.
 
 ### Fixed

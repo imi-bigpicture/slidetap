@@ -274,15 +274,15 @@ wheels = [
 
 [[package]]
 name = "czifile"
-version = "2026.8.16"
+version = "2026.11.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "imagecodecs" },
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0a/e9/79da2028f82d5dad45880bfcae66224a920aa2cf2fc2fe0b56a75bcc2dd7/czifile-2026.8.16.tar.gz", hash = "sha256:92cbff13a5b136507fabb6edd19b490939e5dc29202fc3b515a75b72a3578a4e", size = 109455, upload-time = "2026-08-15T16:12:25.691Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d2/b2/3a68eee828d92c8c4ae3dd72fb58867ac21b6ebaa41629506b332a751c72/czifile-2026.11.12.tar.gz", hash = "sha256:2dbf216336624c762d7d5f8debed9a1d8022865fc112f52d03609c586f7f0493", size = 114404, upload-time = "2026-11-13T01:20:35.499Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a1/ae/d338f6443338f4f4c3b784e8885395ff1727fc7364def642e7f6dc7d4e60/czifile-2026.8.16-py3-none-any.whl", hash = "sha256:dc964c805e163e0e654a842956964d810da63493f22db4e78940cd915b1bd4f0", size = 66858, upload-time = "2026-08-15T16:12:24.454Z" },
+    { url = "https://files.pythonhosted.org/packages/d4/aa/cb1f085772272955b2333649ca3a18cdd8f9b4bd598d6cbddceb8dfbec4a/czifile-2026.11.12-py3-none-any.whl", hash = "sha256:dc4ba33d171fa65cbdd81b38bced54b50f3f63b38c43432705d1cfcb446e1dfb", size = 71581, upload-time = "2026-11-13T01:20:34.37Z" },
 ]
 
 [[package]]
@@ -995,7 +995,7 @@ wheels = [
 
 [[package]]
 name = "opentile"
-version = "0.27.0"
+version = "0.28.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -1010,9 +1010,9 @@ dependencies = [
     { name = "tifffile" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/43/bf/66b66b8fd091cf45dfad33ecdc6588aba9665817c589ef16de6355348d92/opentile-0.27.0.tar.gz", hash = "sha256:63771ddaaf10d928d88524064b1e245c14677194f49f91ae42410279b042ab45", size = 652773, upload-time = "2026-11-19T11:15:17.895Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/36/06da5efc23c418ca6de722d200473b8d7a1e6aa9b5b7a00c03022e4284da/opentile-0.28.0.tar.gz", hash = "sha256:f690fb6e6d77e8f0fb08ef1b16bb6a3bd8f3e77f0bf215ec6c42690e579ed8e1", size = 665009, upload-time = "2026-12-02T11:43:06.776Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/59/fc/23e5cbee8b4b89cf7cc0e96025e576793d728c74e8d9d5c15190aa8041a8/opentile-0.27.0-py3-none-any.whl", hash = "sha256:d7dc97f9e8c8ec62f7b94ef8e7ea39eb6dd1efdf2dfd22952a5019e0c830c5a0", size = 148421, upload-time = "2026-11-19T11:15:16.386Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/4e/387b8c8f3cc0f61d3fba3d94b4dc1b2bbdddb6902a3a329815f75ec70d1c/opentile-0.28.0-py3-none-any.whl", hash = "sha256:a40312afccdf9751aa1af5b8bc30939e2c380791dcf82a6abc3a685069ce374a", size = 153252, upload-time = "2026-12-02T11:43:05.619Z" },
 ]
 
 [[package]]
@@ -1742,7 +1742,7 @@ requires-dist = [
     { name = "dishka", specifier = ">=1.6.0" },
     { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.115.12" },
     { name = "openpyxl", marker = "extra == 'xlsx'", specifier = ">=3.1.5" },
-    { name = "opentile", specifier = ">=0.27.0" },
+    { name = "opentile", specifier = ">=0.28.0" },
     { name = "pandas", specifier = ">=2.0.0" },
     { name = "pillow", specifier = ">=10.0.0" },
     { name = "procrastinate", specifier = ">=3.0.0" },
@@ -1756,8 +1756,8 @@ requires-dist = [
     { name = "sqlalchemy-utils", specifier = ">=0.38.3" },
     { name = "typer", specifier = ">=0.15" },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.24.0" },
-    { name = "wsidicom", specifier = ">=0.37.0,<0.38.0" },
-    { name = "wsidicomizer", specifier = ">=0.32.0,<0.33.0" },
+    { name = "wsidicom", specifier = ">=0.38.0,<0.39.0" },
+    { name = "wsidicomizer", specifier = ">=0.33.0,<0.34.0" },
 ]
 provides-extras = ["web", "xlsx"]
 
@@ -2058,7 +2058,7 @@ wheels = [
 
 [[package]]
 name = "wsidicom"
-version = "0.37.0"
+version = "0.38.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
@@ -2070,14 +2070,14 @@ dependencies = [
     { name = "pydicom" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/67/911ac121cceb9170f84b719dd8145116b58dddd04b5334d666283c7204b8/wsidicom-0.37.0.tar.gz", hash = "sha256:bc1692a2cbaf28bfc088185906bab241141f2e15e2509ddbb7e9282865edfb61", size = 567637, upload-time = "2026-11-20T16:48:16.154Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/db/ebeaaf009daf60c8a7f5490f437f09f6aa8809ff38c77e21833a25a21b16/wsidicom-0.38.0.tar.gz", hash = "sha256:483c35c3bced67e278580d94b33e016d260a4a50f62904e1d461e47a226d93df", size = 587678, upload-time = "2026-12-02T11:52:07.981Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/a3/1407cf14c76b20f1e8efbce4993526bfd04e83da115f1420aeba7e1fde30/wsidicom-0.37.0-py3-none-any.whl", hash = "sha256:5d00d370813060d3ab218f7bf3da7159f4911301674dafe9736447911dc4e0e8", size = 384306, upload-time = "2026-11-20T16:48:14.587Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/df/d7010cbf5bd229bb398f2f51b921c7a2b8857322753c773cbec2d39877c2/wsidicom-0.38.0-py3-none-any.whl", hash = "sha256:360c3522f30dce5c0fe0f0a08fbd12f18cbd6c25bcfa476dc0257e81b01f5e37", size = 395702, upload-time = "2026-12-02T11:52:06.939Z" },
 ]
 
 [[package]]
 name = "wsidicomizer"
-version = "0.32.0"
+version = "0.33.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2089,9 +2089,9 @@ dependencies = [
     { name = "universal-pathlib" },
     { name = "wsidicom" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/a7/70310a2481514533510efd7d7ce99f756b7096ae1ed7a9a799ba05e00d85/wsidicomizer-0.32.0.tar.gz", hash = "sha256:a945e791d59d6c79331770a25af659dd83aa120e6a536ae30c8c68e0ac1718a3", size = 259528, upload-time = "2026-11-20T18:08:19.356Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/7e/dd6ea2ce5b85a79ec8832d093b5176a3d22e5ad76cc9964416f5315ec0fc/wsidicomizer-0.33.0.tar.gz", hash = "sha256:20de17f9e17e0053367d30740f2256b4806172444439f128ef6939768d47eb8e", size = 279557, upload-time = "2026-12-02T13:45:50.094Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/51/0ce7d43662d55895165830ec4fe5d1951f3d68160dab87a68e301e68600a/wsidicomizer-0.32.0-py3-none-any.whl", hash = "sha256:ff9e7677e488c62eaa93d2880f19f920dcabd14e226414c8b56e2d04055abdf6", size = 144979, upload-time = "2026-11-20T18:08:17.981Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/31/f4e621fcb458f47e6ee6bfda04ba337f7acb4d5ba5138587d37fc93351ef/wsidicomizer-0.33.0-py3-none-any.whl", hash = "sha256:1be4d60ebc61a0d844bfaf9d53f30a9f1e405074d3bb5c936483ff526141ce1a", size = 154966, upload-time = "2026-12-02T13:45:48.867Z" },
 ]
 
 [[package]]
