@@ -13,6 +13,8 @@
 #    limitations under the License.
 
 
+from pathlib import Path
+
 import pytest
 
 # typer.testing.CliRunner mangles the output streams with click 8.4, so the
@@ -40,6 +42,15 @@ def database_service(uri: str) -> DatabaseService:
     return DatabaseService(DatabaseConfig(uri, False))
 
 
+@pytest.fixture
+def config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty configuration, which the application's container reads."""
+    path = tmp_path / "config.yaml"
+    path.write_text("{}")
+    monkeypatch.setenv("SLIDETAP_CONFIG_FILE", str(path))
+
+
+@pytest.mark.usefixtures("config_file")
 def test_set_up_gives_families_and_injects_mappers(
     uri: str, database_service: DatabaseService, monkeypatch: pytest.MonkeyPatch
 ):

@@ -33,13 +33,13 @@ FROM python:3.15.0-slim-trixie AS production
 
 LABEL maintainer="erik.o.gabrielsson@sectra.com"
 
-RUN apt-get update \
-  && apt-get install --no-install-recommends -y \
-  # build-essential \
-  # gcc \
-  # libopenslide0 \
-  libturbojpeg0 \
-  && rm -rf /var/lib/apt/lists/*
+# Uncomment if your image import or export needs OpenSlide or a build toolchain.
+# RUN apt-get update \
+#   && apt-get install --no-install-recommends -y \
+#     build-essential \
+#     gcc \
+#     libopenslide0 \
+#   && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -ms /bin/bash slidetap
 

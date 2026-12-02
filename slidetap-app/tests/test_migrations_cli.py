@@ -641,6 +641,9 @@ def test_a_project_being_migrated_gets_its_status_back_on_downgrade(
     assert "project_migration" not in tables
     assert "migration_entity" not in tables
     assert "attribute_migration_issue" not in tables
+    # The reads above leave a transaction open, whose locks block the upgrade
+    # on Postgres.
+    session.commit()
     command.upgrade(config(), "head")
     assert_up_to_date(session)
 

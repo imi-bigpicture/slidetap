@@ -76,6 +76,6 @@ the web image installs the example app's `[web]` extra. Dependencies are
 synced from `uv.lock` before the source is copied, so source edits reuse the
 cached dependency layer. Build and runtime stages share one pinned Python
 image, and the code is owned by root while the process runs as an unprivileged
-user. `libturbojpeg0` is
-installed for image reading; the OpenSlide and build-toolchain lines are
-commented out, and need uncommenting if your image import or export needs them.
+user. Image reading needs no system packages; installing OpenSlide and a build
+toolchain is commented out, and needs uncommenting if your image import or export
+needs them.

@@ -14,9 +14,9 @@ dependencies = [
     "SQLAlchemy-Utils>=0.38.3",
     "alembic>=1.13.0",
     "pandas>=2.0.0",
-    "wsidicom>=0.36.1,<0.37.0",
-    "wsidicomizer>=0.31.0,<0.32.0",
-    "opentile>=0.26.0",
+    "wsidicom>=0.38.0,<0.39.0",
+    "wsidicomizer>=0.33.0,<0.34.0",
+    "opentile>=0.28.0",
     "Pillow>=10.0.0",
     "procrastinate>=3.0.0",
     "psycopg[binary]>=3.1.0",
@@ -66,7 +66,9 @@ dev = [
 exclude-newer = "14 days"
 # Security fixes newer than the window: Pillow 13.0.0 and certifi 2026.10.x.
 # Drop once they are older than 14 days.
-exclude-newer-package = { pillow = false, certifi = false }
+# The releases that use opentile-jpeg instead of PyTurboJPEG, which can be
+# dropped from this list after 2026-12-04.
+exclude-newer-package = { pillow = false, certifi = false, opentile = false, wsidicom = false, wsidicomizer = false }
 
 [tool.uv.sources]
 slidetap = { workspace = true }
