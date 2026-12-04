@@ -21,15 +21,15 @@
     "@mui/lab": "^7.0.0",
     "@mui/material": "^9.5.0",
     "@mui/x-date-pickers": "^9.18.0",
-    "@tanstack/react-query": "^5.108.0",
-    "@tanstack/react-query-devtools": "^5.108.0",
+    "@tanstack/react-query": "^5.108.1",
+    "@tanstack/react-query-devtools": "^5.108.1",
     "@tanstack/react-table": "^9.3.1",
     "date-fns": "^4.4.0",
     "mui-color-input": "^9.0.0",
     "openseadragon": "^6.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.5"
+    "react-router-dom": "^7.18.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
