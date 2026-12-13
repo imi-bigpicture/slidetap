@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Completing, exporting and deleting a project, and deleting a batch, are done by `ImagePipelineService.complete_project`, `MetadataExportService.export_project` and the new `DeletionService`, rather than in the routers. A project that is not completed is refused with `ProjectNotCompletedError`, and one with items missing a pseudonym with `MissingPseudonymsError`, both still answered with 400. Completing an unknown project now gives 404 rather than 500.
 - `ImagePipelineService`, `MetadataImportService`, `MetadataExportService` and `TaskQueueService` are in `slidetap.orchestration`, as the `slidetap` command uses them too. `slidetap.web.services` still gives them.
 - Requires wsidicomizer 0.33, wsidicom 0.38 and opentile 0.28, so libturbojpeg no longer needs to be installed.
 - Replacing a project's identifiers with pseudonyms also clears every item's external identifier. An image that is not converted can then no longer be viewed or downloaded from its source.

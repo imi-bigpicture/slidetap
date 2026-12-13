@@ -17,7 +17,7 @@ task queue.
 
 They put the services of :mod:`slidetap.services` together with the
 :class:`~slidetap.task.Scheduler`: searching a batch, processing and storing
-its images, exporting. The web app and the ``slidetap`` command both reach
+its images, exporting, deleting. The web app and the ``slidetap`` command both reach
 them, so that a batch is processed the same way whoever asks.
 
 They sit apart from :mod:`slidetap.services` because they defer tasks, and the
@@ -26,6 +26,7 @@ tasks use those services.
 
 from dishka import Provider, Scope
 
+from slidetap.orchestration.deletion_service import DeletionService
 from slidetap.orchestration.image_pipeline_service import ImagePipelineService
 from slidetap.orchestration.metadata_export_service import MetadataExportService
 from slidetap.orchestration.metadata_import_service import MetadataImportService
@@ -49,6 +50,7 @@ def provide_orchestration(provider: Provider) -> None:
     provider.provide(MetadataExportService)
     provider.provide(ImagePipelineService)
     provider.provide(TaskQueueService)
+    provider.provide(DeletionService)
 
 
 class OrchestrationProvider(Provider):
@@ -61,6 +63,7 @@ class OrchestrationProvider(Provider):
 
 
 __all__ = [
+    "DeletionService",
     "ImagePipelineService",
     "MetadataExportService",
     "MetadataImportService",

@@ -42,8 +42,10 @@ from slidetap.model.datetime_value import DatetimeType
 from slidetap.model.dzi import Dzi
 from slidetap.model.errors import (
     MigrationError,
+    MissingPseudonymsError,
     NotAllowedActionError,
     NotFoundError,
+    ProjectNotCompletedError,
     ProjectNotEditableError,
     SeedClearedError,
 )
@@ -220,9 +222,11 @@ from slidetap.model.verification import (
 )
 
 __all__ = [
+    "MissingPseudonymsError",
     "NotAllowedActionError",
     "NotFoundError",
     "MigrationError",
+    "ProjectNotCompletedError",
     "ProjectNotEditableError",
     "AnyAttribute",
     "AnyItem",

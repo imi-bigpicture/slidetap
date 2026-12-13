@@ -35,6 +35,7 @@ from slidetap.model import (
     BatchStoringProgress,
     File,
     NotAllowedActionError,
+    NotFoundError,
     ProjectNotEditableError,
 )
 from slidetap.model.validation import BatchValidation
@@ -46,6 +47,7 @@ from slidetap.model.verification import (
     VerificationRoundCreate,
 )
 from slidetap.orchestration import (
+    DeletionService,
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
@@ -580,8 +582,7 @@ def remap_batch(
 @batch_router.delete("/batch/{batch_uid}")
 def delete_batch(
     batch_uid: UUID,
-    batch_service: FromDishka[BatchService],
-    scheduler: FromDishka[Scheduler],
+    deletion_service: FromDishka[DeletionService],
     logger: Logger,
 ) -> StatusResponse:
     """Schedule the deletion of the batch specified by id.
@@ -601,19 +602,17 @@ def delete_batch(
     StatusResponse
         Scheduled status if successful.
     """
-    batch = batch_service.get_optional(batch_uid)
-    if batch is None:
-        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Batch not found")
     try:
-        batch = batch_service.set_as_deleting(batch_uid)
+        deletion_service.delete_batch(batch_uid)
+    except NotFoundError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND, detail="Batch not found"
+        ) from exception
     except NotAllowedActionError as exception:
         logger.info(f"Refused deletion of batch {batch_uid}: {exception}.")
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    logger.info(f"Scheduling deletion of batch {batch_uid}.")
-    try:
-        scheduler.delete_batch(batch)
     except Exception as exception:
         # The batch stays marked as deleting, and deleting it again schedules
         # the deletion again.

@@ -26,6 +26,8 @@ from slidetap.model import (
     ImageStatus,
     NotAllowedActionError,
     NotFoundError,
+    Project,
+    ProjectNotCompletedError,
 )
 from slidetap.services import BatchService, DatabaseService, SchemaService
 from slidetap.task import DeferError, Scheduler
@@ -202,6 +204,28 @@ class ImagePipelineService:
                     self._fail_images(error.failures, self._post_processing_failure)
         self._batch_service.finish_post_processing_if_settled(batch.uid)
         return self._batch_service.get(batch.uid)
+
+    def complete_project(self, project_uid: UUID) -> Project:
+        """Write the images of every curated batch of a completed project to the
+        outbox, as :meth:`store_project` does.
+
+        Raises
+        ------
+        NotFoundError
+            If there is no project with the uid.
+        ProjectNotCompletedError
+            If a batch of the project is not curated.
+        """
+        with self._database_service.get_session() as session:
+            project = self._database_service.get_optional_project(session, project_uid)
+            if project is None:
+                raise NotFoundError(f"Project {project_uid} not found.")
+            if not project.completed:
+                raise ProjectNotCompletedError(project_uid)
+            completed = project.model
+        self._logger.info(f"Storing images of project {project_uid} to outbox.")
+        self.store_project(project_uid)
+        return completed
 
     def store_project(self, project_uid: UUID) -> None:
         """Write every curated batch of a project to the outbox.
