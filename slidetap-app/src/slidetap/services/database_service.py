@@ -2248,16 +2248,13 @@ class DatabaseService:
         session: Session,
         schema: ItemSchema,
         batch: UUID | Batch | DatabaseBatch,
-        only_non_selected=False,
     ):
         if isinstance(batch, (Batch, DatabaseBatch)):
             batch = batch.uid
-        query = select(DatabaseItem)
         query = self._items_query(
             select(DatabaseItem),
             schema=schema,
             batch_uid=batch,
-            selected=False if only_non_selected else None,
         )
 
         for item in session.scalars(query):

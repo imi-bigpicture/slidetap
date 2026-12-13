@@ -1106,10 +1106,63 @@ class BatchService:
             session.commit()
             return batch.model
 
+    def freeze_removed(self, batch: DatabaseBatch, session: Session) -> int:
+        """Lock every item taken out of the batch, so that it can no longer be
+        put back. Nothing is committed.
+
+        Done as the batch starts processing images. An image put back after
+        that would be one that was never processed, so what is out of the
+        project then stays out. It is kept, with what a curator noted on it,
+        and stays editable only where a locked item is.
+
+        Parameters
+        ----------
+        batch: DatabaseBatch
+            Batch whose items taken out of the project are locked.
+        session: Session
+            Session to use. The caller commits.
+
+        Returns
+        -------
+        int
+            How many items were locked.
+        """
+        root = self._schema_service.root_of(batch.project, session)
+        frozen = 0
+        for schema in root.items.values():
+            for item in self._database_service.get_items(
+                session=session, schema=schema, batch=batch, selected=False
+            ):
+                if item.locked:
+                    continue
+                item.locked = True
+                for attribute in item.attributes:
+                    attribute.locked = True
+                frozen += 1
+        if frozen:
+            self._logger.info(
+                f"Locked {frozen} item(s) taken out of batch {batch.uid}."
+            )
+        return frozen
+
     def _lock_contents(
         self, batch: DatabaseBatch, locked: bool, session: Session
     ) -> None:
-        """Lock or unlock everything the batch holds, attributes included."""
+        """Lock or unlock everything the batch holds, attributes included.
+
+        Unlocking leaves what is out of the project locked: it was locked when
+        the batch started processing images, see :py:meth:`freeze_removed`,
+        and a batch reopened is still past that. Nothing is committed.
+
+        Parameters
+        ----------
+        batch: DatabaseBatch
+            Batch whose items and attributes are locked or unlocked.
+        locked: bool
+            True to lock, False to unlock.
+        session: Session
+            Session to use. The caller commits.
+        """
         root = self._schema_service.root_of(batch.project, session)
         items = (
             item
@@ -1119,6 +1172,8 @@ class BatchService:
             )
         )
         for item in items:
+            if not locked and not item.selected:
+                continue
             item.locked = locked
             for attribute in item.attributes:
                 attribute.locked = locked

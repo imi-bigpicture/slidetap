@@ -30,6 +30,7 @@ import itemApi from 'src/services/api/item_api'
 import { queryKeys } from 'src/services/query_keys'
 import { useProjectActions } from '../../../contexts/project_actions/project_actions_context'
 import { useSchemaContext } from '../../../contexts/schema/schema_context'
+import RemovedItemsDialog from './removed_items_dialog'
 
 interface PreProcessImagesProps {
   project: Project
@@ -43,7 +44,7 @@ function PreProcessImages({
   return (
     <Grid container spacing={1} sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}>
       {batch.status === BatchStatus.METADATA_SEARCH_COMPLETE ? (
-        <StartPreProcessImages batch={batch} />
+        <StartPreProcessImages project={project} batch={batch} />
       ) : (
         <PreprocessImagesProgress project={project} batch={batch} />
       )}
@@ -54,14 +55,17 @@ function PreProcessImages({
 export default PreProcessImages
 
 interface StartPreProcessImagesProps {
+  project: Project
   batch: Batch
 }
 
 function StartPreProcessImages({
+  project,
   batch,
 }: StartPreProcessImagesProps): React.ReactElement {
   const queryClient = useQueryClient()
   const [starting, setStarting] = React.useState(false)
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
   // Refused for a project on a root schema the image pipeline does not support.
   const { edit: canProcessImages } = useProjectActions()
 
@@ -85,11 +89,20 @@ function StartPreProcessImages({
       <Stack spacing={1}>
         <Button
           disabled={starting || !canProcessImages}
-          onClick={handleStartPreProcessingImages}
+          onClick={() => setConfirmOpen(true)}
         >
           Pre-process
         </Button>
       </Stack>
+      {confirmOpen && (
+        <RemovedItemsDialog
+          project={project}
+          batch={batch}
+          step="Pre-process"
+          onConfirm={handleStartPreProcessingImages}
+          onClose={() => setConfirmOpen(false)}
+        />
+      )}
     </Grid>
   )
 }

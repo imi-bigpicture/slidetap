@@ -199,6 +199,54 @@ class TestImagePipelineDeferral:
         assert batch is not None
         assert batch.status == BatchStatus.IMAGE_POST_PROCESSING_COMPLETE
 
+    @pytest.mark.parametrize(
+        ("status", "step"),
+        [
+            (BatchStatus.METADATA_SEARCH_COMPLETE, "pre_process"),
+            (BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE, "post_process"),
+        ],
+    )
+    def test_an_image_out_of_the_project_is_kept_locked_and_not_processed(
+        self,
+        decoy: Decoy,
+        stored_database_service: DatabaseService,
+        image_pipeline_service: ImagePipelineService,
+        scheduler: Scheduler,
+        schema: ExampleSchema,
+        status: BatchStatus,
+        step: str,
+    ):
+        # Arrange
+        stored = _add_batch(stored_database_service, schema, status)
+        kept = _add_image(
+            stored_database_service, schema, stored, ImageStatus.NOT_STARTED, "kept"
+        )
+        removed = _add_image(
+            stored_database_service, schema, stored, ImageStatus.NOT_STARTED, "removed"
+        )
+        with stored_database_service.get_session() as session:
+            stored_database_service.get_image(session, removed).selected = False
+            session.commit()
+
+        # Act
+        if step == "pre_process":
+            image_pipeline_service.pre_process_batch(stored.batch_uid)
+        else:
+            image_pipeline_service.export(stored.batch_uid)
+
+        # Assert
+        queue = (
+            scheduler.pre_process_images
+            if step == "pre_process"
+            else scheduler.post_process_images
+        )
+        decoy.verify(queue([kept]), times=1)
+        with stored_database_service.get_session() as session:
+            image = stored_database_service.get_optional_image(session, removed)
+            assert image is not None
+            assert image.locked
+            assert not stored_database_service.get_image(session, kept).locked
+
     def test_an_image_that_cannot_be_queued_is_failed(
         self,
         decoy: Decoy,

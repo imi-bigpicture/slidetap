@@ -1007,6 +1007,63 @@ class TestScope:
         }
 
 
+def _lock(
+    stored_database_service: DatabaseService, hierarchy: dict[str, UUID], name: str
+) -> None:
+    """Lock an item, as its batch starting to process images locks what is
+    out of the project."""
+    with stored_database_service.get_session() as session:
+        stored_database_service.get_item(session, hierarchy[name]).locked = True
+        session.commit()
+
+
+@pytest.mark.unittest
+class TestLockedOut:
+    def test_what_is_out_and_locked_is_kept_out_even_against_curation(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+    ):
+        """The image went with its slide before the batch processed images. A
+        slide needs an image, but the one it has was never processed, so the
+        slide comes back short of it, however the curator asks."""
+        # Arrange
+        item_service.select(hierarchy["slide_1"], _request(False))
+        _lock(stored_database_service, hierarchy, "image_1")
+
+        # Act
+        result = item_service.select(
+            hierarchy["slide_1"], _request(True, override_curation=True)
+        )
+
+        # Assert
+        assert result is not None
+        assert "image_1" in _names(hierarchy, result.kept_out)
+        selected = _selected(stored_database_service, hierarchy)
+        assert "slide_1" in selected
+        assert "image_1" not in selected
+        assert "slide_1" in _names(hierarchy, result.left_invalid)
+
+    def test_what_is_out_and_locked_can_not_be_put_back_by_name(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+    ):
+        # Arrange
+        item_service.select(hierarchy["slide_1"], _request(False))
+        _lock(stored_database_service, hierarchy, "image_1")
+        before = _selected(stored_database_service, hierarchy)
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            item_service.select(hierarchy["image_1"], _request(True))
+
+        # Assert
+        assert _selected(stored_database_service, hierarchy) == before
+
+
 @pytest.mark.unittest
 class TestDryRun:
     def test_a_dry_run_reports_what_the_request_would_do_and_changes_nothing(

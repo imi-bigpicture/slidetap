@@ -44,6 +44,10 @@ class Item(CamelCaseBaseModel):
     external_identifier: str | None = None
     pseudonym: str | None = None
     selected: bool = True
+    locked: bool = False
+    """Whether the item can no longer be changed: its batch is locked, or it was
+    out of the project when its batch processed images, and stays out. Set by
+    the server only; what a client sends here is not read."""
     valid: bool | None = None
     valid_attributes: bool | None = None
     valid_relations: bool | None = None

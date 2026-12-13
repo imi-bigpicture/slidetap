@@ -404,6 +404,7 @@ class DatabaseObservation(DatabaseItem[Observation]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),
@@ -511,6 +512,7 @@ class DatabaseAnnotation(DatabaseItem[Annotation]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),
@@ -805,6 +807,7 @@ class DatabaseImage(DatabaseItem[Image]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes
                 and self.valid_relations
@@ -1112,6 +1115,7 @@ class DatabaseSample(DatabaseItem[Sample]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),

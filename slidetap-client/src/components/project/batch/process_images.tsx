@@ -33,6 +33,7 @@ import itemApi from 'src/services/api/item_api'
 import { queryKeys } from 'src/services/query_keys'
 import { useProjectActions } from '../../../contexts/project_actions/project_actions_context'
 import { useSchemaContext } from '../../../contexts/schema/schema_context'
+import RemovedItemsDialog from './removed_items_dialog'
 
 interface ProcessImagesProps {
   project: Project
@@ -44,7 +45,7 @@ function ProcessImages({ project, batch }: ProcessImagesProps): ReactElement {
   return (
     <Grid container spacing={1} sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}>
       {batchIsReadyToProcess(batch.status, preProcessImages) ? (
-        <StartProcessImages batch={batch} />
+        <StartProcessImages project={project} batch={batch} />
       ) : (
         <ProcessImagesProgress project={project} batch={batch} />
       )}
@@ -55,13 +56,18 @@ function ProcessImages({ project, batch }: ProcessImagesProps): ReactElement {
 export default ProcessImages
 
 interface StartProcessImagesProps {
+  project: Project
   batch: Batch
 }
 
-function StartProcessImages({ batch }: StartProcessImagesProps): React.ReactElement {
+function StartProcessImages({
+  project,
+  batch,
+}: StartProcessImagesProps): React.ReactElement {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [starting, setStarting] = React.useState(false)
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
   // Refused for a project on a root schema the image pipeline does not support.
   const { edit: canProcessImages } = useProjectActions()
   const validationQuery = useQuery({
@@ -99,13 +105,22 @@ function StartProcessImages({ batch }: StartProcessImagesProps): React.ReactElem
           <Stack>
             <Button
               disabled={isNotValid || starting || !canProcessImages}
-              onClick={handleStartProject}
+              onClick={() => setConfirmOpen(true)}
             >
               Start
             </Button>
           </Stack>
         </Tooltip>
       </Stack>
+      {confirmOpen && (
+        <RemovedItemsDialog
+          project={project}
+          batch={batch}
+          step="Post-process"
+          onConfirm={handleStartProject}
+          onClose={() => setConfirmOpen(false)}
+        />
+      )}
       {isNotValid && validationQuery.data !== undefined && (
         <Stack spacing={1} direction="column" sx={{ mt: 1 }}>
           <Typography>

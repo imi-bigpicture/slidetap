@@ -141,9 +141,11 @@ class ImagePipelineService:
     def pre_process_batch(self, batch_uid: UUID) -> Batch | None:
         """Pre-process a batch.
 
-        An image whose task cannot be queued is set as failed to download, to be
-        retried as any image that failed is. The batch is finished once no image
-        is on its way, which for a batch without images is at once.
+        What is out of the project is locked first, so that it stays out, see
+        :py:meth:`BatchService.freeze_removed`. An image whose task cannot be
+        queued is set as failed to download, to be retried as any image that
+        failed is. The batch is finished once no image is on its way, which for
+        a batch without images is at once.
         """
         with self._database_service.get_session() as session:
             database_batch = self._database_service.get_optional_batch(
@@ -153,10 +155,7 @@ class ImagePipelineService:
                 return None
             self._schema_service.assert_can_change(database_batch, session)
             root = self._schema_service.root_of(database_batch.project, session)
-            for item_schema in root.items.values():
-                self._database_service.delete_items(
-                    session, item_schema, batch_uid, only_non_selected=True
-                )
+            self._batch_service.freeze_removed(database_batch, session)
             batch = self._batch_service.set_as_pre_processing(database_batch, session)
             session.commit()
         for image_schema in root.images.values():
@@ -176,18 +175,17 @@ class ImagePipelineService:
     def export(self, batch_uid: UUID) -> Batch | None:
         """Post-process a batch (export).
 
-        An image whose task cannot be queued is set as failed to post-process,
-        to be retried as any image that failed is. The batch is finished once no
-        image is on its way, which for a batch without images is at once.
+        What was taken out of the project since pre-processing is locked first,
+        as pre-processing does. An image whose task cannot be queued is set as
+        failed to post-process, to be retried as any image that failed is. The
+        batch is finished once no image is on its way, which for a batch
+        without images is at once.
         """
         with self._database_service.get_session() as session:
             database_batch = self._database_service.get_batch(session, batch_uid)
             self._schema_service.assert_can_change(database_batch, session)
             root = self._schema_service.root_of(database_batch.project, session)
-            for item_schema in root.items.values():
-                self._database_service.delete_items(
-                    session, item_schema, batch_uid, only_non_selected=True
-                )
+            self._batch_service.freeze_removed(database_batch, session)
             batch = self._batch_service.set_as_post_processing(
                 database_batch, False, session
             )
@@ -331,7 +329,8 @@ class ImagePipelineService:
         self, batch_uid: UUID, image_schema: ImageSchema
     ) -> list[UUID]:
         with self._database_service.get_session(commit=False) as session:
+            # What is out of the project is kept, locked, and not processed.
             images = self._database_service.get_images(
-                session, schema=image_schema, batch=batch_uid
+                session, schema=image_schema, batch=batch_uid, selected=True
             )
             return [image.uid for image in images]
