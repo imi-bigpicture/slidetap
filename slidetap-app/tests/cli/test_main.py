@@ -50,8 +50,8 @@ class TestMain:
         # Assert
         assert exit_code == ExitCode.OK
         output = capsys.readouterr().out
-        assert "db" in output
-        assert "mappers" in output
+        for group in ("db", "mappers", "project", "batch", "item", "task"):
+            assert group in output
 
     def test_a_group_of_slidetap_runs(self, capsys: pytest.CaptureFixture[str]):
         # Act
@@ -79,6 +79,7 @@ class TestMain:
         [
             ["broken", "tests.cli.no_such_module:app", "ModuleNotFoundError"],
             ["db", "tests.cli.plugin:app", "the name is taken"],
+            ["task", "tests.cli.plugin:app", "the name is taken"],
             ["other", "tests.cli.plugin:not_a_group", "is no typer.Typer"],
         ],
     )

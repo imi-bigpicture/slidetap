@@ -32,8 +32,12 @@ from importlib.metadata import EntryPoint, entry_points
 import typer
 from typer.main import get_command
 
+from slidetap.cli.batch import app as batch_app
 from slidetap.cli.errors import CliError, ExitCode
+from slidetap.cli.item import app as item_app
 from slidetap.cli.mappers import app as mappers_app
+from slidetap.cli.project import app as project_app
+from slidetap.cli.task import app as task_app
 from slidetap.migrations.cli import app as db_app
 from slidetap.model import NotAllowedActionError
 
@@ -49,10 +53,19 @@ def create_app() -> typer.Typer:
             "SLIDETAP_TASK_APP names and the database SLIDETAP_DBURI names."
         ),
         no_args_is_help=True,
+        add_completion=False,
     )
-    app.add_typer(db_app, name="db")
-    app.add_typer(mappers_app, name="mappers")
-    for name, group in load_plugins({"db", "mappers"}):
+    groups = {
+        "db": db_app,
+        "mappers": mappers_app,
+        "project": project_app,
+        "batch": batch_app,
+        "item": item_app,
+        "task": task_app,
+    }
+    for name, group in groups.items():
+        app.add_typer(group, name=name)
+    for name, group in load_plugins(set(groups)):
         app.add_typer(group, name=name)
     return app
 
