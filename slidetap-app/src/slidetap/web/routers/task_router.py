@@ -20,9 +20,9 @@ from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Depends, Query
 
 from slidetap.model import TaskCounts, TaskJob, TaskJobStatus
-from slidetap.web.services import TaskQueueService
+from slidetap.orchestration import TaskQueueService
+from slidetap.orchestration.task_queue_service import DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT
 from slidetap.web.services.login_service import require_valid_token
-from slidetap.web.services.task_queue_service import DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT
 
 task_router = APIRouter(
     prefix="/api/tasks",

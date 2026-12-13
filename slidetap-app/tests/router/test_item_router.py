@@ -43,14 +43,14 @@ from slidetap.model import (
 )
 from slidetap.model.item import Sample
 from slidetap.model.item_select import ItemBulkSelect, ItemSelect, ItemSelectResult
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+)
 from slidetap.services import ItemService, MapperService, OverviewService, ReviewService
 from slidetap.web import SlideTapWebAppFactory
 from slidetap.web.routers import item_router
-from slidetap.web.services import (
-    ImagePipelineService,
-    LoginService,
-    MetadataExportService,
-)
+from slidetap.web.services import LoginService
 
 
 @pytest.fixture()

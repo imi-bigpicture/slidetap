@@ -32,16 +32,16 @@ from slidetap.model import (
     NotAllowedActionError,
     ProjectNotEditableError,
 )
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+)
 from slidetap.services import BatchService
 from slidetap.task import Scheduler
 from slidetap.web.app_factory import SlideTapWebAppFactory
 from slidetap.web.routers import batch_router
-from slidetap.web.services import (
-    ImagePipelineService,
-    LoginService,
-    MetadataExportService,
-    MetadataImportService,
-)
+from slidetap.web.services import LoginService
 
 
 @pytest.fixture()

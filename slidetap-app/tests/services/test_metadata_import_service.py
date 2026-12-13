@@ -28,6 +28,7 @@ from slidetap.model import (
     NotAllowedActionError,
     RootSchemaIndex,
 )
+from slidetap.orchestration.metadata_import_service import MetadataImportService
 from slidetap.services import (
     BatchService,
     DatabaseService,
@@ -37,7 +38,6 @@ from slidetap.services import (
     SchemaService,
 )
 from slidetap.task.scheduler import Scheduler
-from slidetap.web.services.metadata_import_service import MetadataImportService
 
 
 @pytest.fixture()

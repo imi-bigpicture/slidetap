@@ -18,15 +18,9 @@ from dishka import Provider, Scope
 
 from slidetap.external_interfaces import AuthInterface, ImageViewInterface
 from slidetap.external_interfaces.implementations import FileImageViewInterface
+from slidetap.orchestration import provide_orchestration
 from slidetap.services import ImageCache, ImageService
-from slidetap.task.scheduler import Scheduler
-from slidetap.web.services import (
-    ImagePipelineService,
-    LoginService,
-    MetadataExportService,
-    MetadataImportService,
-    TaskQueueService,
-)
+from slidetap.web.services import LoginService
 
 
 class WebAppProvider(Provider):
@@ -43,8 +37,4 @@ class WebAppProvider(Provider):
         self.provide(LoginService)
         self.provide(ImageService)
         self.provide(ImageCache)
-        self.provide(Scheduler)
-        self.provide(MetadataImportService)
-        self.provide(MetadataExportService)
-        self.provide(ImagePipelineService)
-        self.provide(TaskQueueService)
+        provide_orchestration(self)

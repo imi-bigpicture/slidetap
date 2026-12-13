@@ -24,8 +24,9 @@ from fastapi.testclient import TestClient
 
 from slidetap.model import MetadataSearchItem, NotAllowedActionError
 from slidetap.model.metadata_import_status import MetadataImportStatus
+from slidetap.orchestration import MetadataImportService
 from slidetap.web.routers import metadata_search_router
-from slidetap.web.services import LoginService, MetadataImportService
+from slidetap.web.services import LoginService
 
 
 @pytest.fixture()

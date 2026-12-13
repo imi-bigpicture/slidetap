@@ -37,12 +37,15 @@ from slidetap.model import (
     ProjectStatus,
     StringAttribute,
 )
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+)
 from slidetap.services import ItemGroupingService, ItemService, MigrationService
 from slidetap.services.project_service import ProjectService
 from slidetap.task import Scheduler
 from slidetap.web import SlideTapWebAppFactory
 from slidetap.web.routers import project_router
-from slidetap.web.services import ImagePipelineService, MetadataExportService
 from slidetap.web.services.login_service import LoginService
 
 RESOLVED_AT = datetime.datetime(2026, 1, 2)

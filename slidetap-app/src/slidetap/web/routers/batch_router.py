@@ -45,6 +45,11 @@ from slidetap.model.verification import (
     VerificationRound,
     VerificationRoundCreate,
 )
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+)
 from slidetap.services import (
     BatchService,
     ValidationService,
@@ -53,11 +58,6 @@ from slidetap.services import (
 from slidetap.task import Scheduler
 from slidetap.web.routers.dependencies import create_logger_dependency
 from slidetap.web.routers.responses import StatusResponse
-from slidetap.web.services import (
-    ImagePipelineService,
-    MetadataExportService,
-    MetadataImportService,
-)
 from slidetap.web.services.login_service import require_valid_token
 
 Logger = Annotated[logging.Logger, Depends(create_logger_dependency(__name__))]

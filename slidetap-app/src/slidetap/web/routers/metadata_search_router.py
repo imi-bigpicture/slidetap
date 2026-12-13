@@ -27,9 +27,9 @@ from dishka.integrations.fastapi import (
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from slidetap.model import MetadataSearchItem, NotAllowedActionError
+from slidetap.orchestration import MetadataImportService
 from slidetap.web.routers.dependencies import create_logger_dependency
 from slidetap.web.routers.login_router import require_valid_token
-from slidetap.web.services import MetadataImportService
 
 Logger = Annotated[logging.Logger, Depends(create_logger_dependency(__name__))]
 
