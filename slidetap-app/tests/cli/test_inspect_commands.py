@@ -191,3 +191,30 @@ def test_a_malformed_uid_is_a_usage_error(capsys: pytest.CaptureFixture[str]):
 def test_every_batch_status_has_a_name():
     # Assert
     assert [name.status for name in BatchStatusName] == list(BatchStatus)
+
+
+def test_batch_create_creates_a_batch_in_the_project(
+    project: Project, batch_uid: UUID, capsys: pytest.CaptureFixture[str]
+):
+    # Act
+    exit_code, out, _ = run(
+        capsys, "batch", "create", "Re-scans", "--project", str(project.uid), "--json"
+    )
+    _, listed, _ = run(capsys, "batch", "list", "--project", str(project.uid))
+
+    # Assert
+    assert exit_code == ExitCode.OK
+    created = json.loads(out)
+    assert created["name"] == "Re-scans"
+    assert created["uid"] in listed
+
+
+def test_batch_lock_refuses_a_batch_not_curated(
+    batch_uid: UUID, capsys: pytest.CaptureFixture[str]
+):
+    # Act
+    exit_code, _, err = run(capsys, "batch", "lock", str(batch_uid))
+
+    # Assert
+    assert exit_code == ExitCode.REFUSED
+    assert err.startswith("Refused: ")

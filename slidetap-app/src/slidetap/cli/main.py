@@ -38,8 +38,9 @@ from slidetap.cli.item import app as item_app
 from slidetap.cli.mappers import app as mappers_app
 from slidetap.cli.project import app as project_app
 from slidetap.cli.task import app as task_app
+from slidetap.external_interfaces import FileParseError
 from slidetap.migrations.cli import app as db_app
-from slidetap.model import NotAllowedActionError
+from slidetap.model import NotAllowedActionError, NotFoundError
 
 ENTRY_POINT_GROUP = "slidetap.cli"
 
@@ -123,8 +124,9 @@ def main(arguments: list[str] | None = None) -> int:
     """Run the ``slidetap`` command and return its exit code.
 
     Click reports a usage error, and ends a command, by ``SystemExit``. A
-    :class:`CliError`, or a refusal by SlideTap, is said on stderr without a
-    traceback. Anything else is a fault, and its traceback is shown.
+    :class:`CliError`, a refusal by SlideTap, something it cannot find or a file
+    it cannot read is said on stderr without a traceback. Anything else is a
+    fault, and its traceback is shown.
     """
     command = get_command(create_app())
     try:
@@ -142,6 +144,12 @@ def main(arguments: list[str] | None = None) -> int:
     except NotAllowedActionError as error:
         print(f"Refused: {error}", file=sys.stderr)
         return ExitCode.REFUSED
+    except NotFoundError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return ExitCode.FAILED
+    except FileParseError as error:
+        print(f"Error: Could not read the file: {error}", file=sys.stderr)
+        return ExitCode.FAILED
     return ExitCode.OK
 
 

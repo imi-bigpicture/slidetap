@@ -12,14 +12,24 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
-"""``slidetap batch``: the batches of the projects, for looking at."""
+"""``slidetap batch``: the batches of the projects, to look at and to take
+through their steps as the web app does.
 
+A step that runs in the background, such as searching or processing, is queued
+and the command returns at once with the batch in its new status. Those
+commands open the task queue, so the application's ``create_container()`` must
+take further providers.
+"""
+
+import mimetypes
 from enum import StrEnum
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
 import typer
 
+from slidetap.cli.change import Yes, confirm
 from slidetap.cli.context import ApplicationContainer
 from slidetap.cli.errors import CliError
 from slidetap.cli.output import (
@@ -30,11 +40,27 @@ from slidetap.cli.output import (
     print_table,
 )
 from slidetap.migrations.cli import DbUri
-from slidetap.model import Batch, BatchStatus, ImageSchema, ImageStatus
+from slidetap.model import (
+    Batch,
+    BatchCreate,
+    BatchStatus,
+    File,
+    ImageSchema,
+    ImageStatus,
+)
 from slidetap.model.base_model import CamelCaseBaseModel
+from slidetap.orchestration import (
+    DeletionService,
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+)
 from slidetap.services import BatchService, ItemService, ProjectService, SchemaService
 
-app = typer.Typer(help="Look at the batches.", no_args_is_help=True)
+app = typer.Typer(
+    help="Look at the batches and take them through their steps.",
+    no_args_is_help=True,
+)
 
 BATCH_HEADERS = ("uid", "name", "status", "default", "created")
 
@@ -118,27 +144,13 @@ def show_batch(
     CliError
         If there is no batch with the uid.
     """
-    batch = batch_service.get_optional(uid)
-    if batch is None:
-        raise CliError(f"No batch {uid}.")
+    batch = require_batch(batch_service, uid)
     dataset_uid = project_service.get(batch.project_uid).dataset_uid
     counts = count_items(item_service, schema_service, dataset_uid, batch.uid)
     if json:
         print_json({"batch": batch, "items": counts})
         return
-    print_record(
-        [
-            ("uid", batch.uid),
-            ("name", batch.name),
-            ("project", batch.project_uid),
-            ("status", batch.status),
-            ("status message", batch.status_message),
-            ("status updated", batch.status_updated),
-            ("default", batch.is_default),
-            ("created", batch.created),
-            ("storage folder", batch.storage_folder),
-        ]
-    )
+    print_record(batch_fields(batch))
     print_heading("Items")
     print_table(
         ("schema", "total", "selected", "images by status"),
@@ -201,6 +213,247 @@ def count_images(
     return {name: count for name, count in counts.items() if count > 0}
 
 
+def require_batch(batch_service: BatchService, uid: UUID) -> Batch:
+    """The batch with the uid.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    batch = batch_service.get_optional(uid)
+    if batch is None:
+        raise CliError(f"No batch {uid}.")
+    return batch
+
+
+def batch_fields(batch: Batch) -> list[tuple[str, object]]:
+    """The fields of a batch worth reading at a glance."""
+    return [
+        ("uid", batch.uid),
+        ("name", batch.name),
+        ("project", batch.project_uid),
+        ("status", batch.status),
+        ("status message", batch.status_message),
+        ("status updated", batch.status_updated),
+        ("default", batch.is_default),
+        ("created", batch.created),
+        ("storage folder", batch.storage_folder),
+    ]
+
+
+def print_batch(batch: Batch, json: bool) -> None:
+    """Print a batch as a step left it.
+
+    Raises
+    ------
+    CliError
+        If the step left the batch failed, as a search that could not be queued
+        does.
+    """
+    if json:
+        print_json(batch)
+    else:
+        print_record(batch_fields(batch))
+    if batch.status == BatchStatus.FAILED:
+        raise CliError(f"Batch {batch.name} failed, see its status message.")
+
+
+CONTENT_TYPES = {
+    ".json": "application/json",
+    ".csv": "text/csv",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+"""The content types of the files the importers read, by extension.
+
+Given here rather than guessed: on Windows :mod:`mimetypes` reads the registry,
+which may call a CSV file ``application/vnd.ms-excel``.
+"""
+
+
+def content_type_of(path: Path) -> str:
+    """The content type of a file, by its extension."""
+    content_type = CONTENT_TYPES.get(path.suffix.lower())
+    if content_type is not None:
+        return content_type
+    guessed, _ = mimetypes.guess_type(path.name)
+    return guessed or "application/octet-stream"
+
+
+def create_batch(
+    batch_service: BatchService,
+    project_service: ProjectService,
+    project_uid: UUID,
+    name: str,
+    json: bool,
+) -> None:
+    """Create a batch in a project and print it.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid.
+    """
+    if project_service.get_optional(project_uid) is None:
+        raise CliError(f"No project {project_uid}.")
+    print_batch(
+        batch_service.create(BatchCreate(name=name, project_uid=project_uid)), json
+    )
+
+
+def search_batch(
+    batch_service: BatchService,
+    metadata_import_service: MetadataImportService,
+    uid: UUID,
+    path: Path,
+    content_type: str | None,
+    yes: bool,
+    json: bool,
+) -> None:
+    """Queue the metadata search of a batch with the criteria in a file, and
+    print the batch.
+
+    Searching a batch that has been searched clears out what it holds first, so
+    that needs ``yes``.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid, or it has been searched and ``yes``
+        is not given.
+    """
+    batch = require_batch(batch_service, uid)
+    if batch.status != BatchStatus.INITIALIZED:
+        confirm(yes, f"Searching batch {batch.name} again clears out what it holds.")
+    with path.open("rb") as stream:
+        searched = metadata_import_service.search(
+            uid, File(path.name, content_type or content_type_of(path), stream)
+        )
+    print_batch(searched, json)
+
+
+def pre_process_batch(
+    batch_service: BatchService,
+    image_pipeline_service: ImagePipelineService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Queue the pre-processing of the images of a batch, removing what is not
+    selected, and print the batch.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    batch = image_pipeline_service.pre_process_batch(uid)
+    if batch is None:
+        raise CliError(f"No batch {uid}.")
+    print_batch(batch, json)
+
+
+def process_batch(
+    batch_service: BatchService,
+    image_pipeline_service: ImagePipelineService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Queue the post-processing of the images of a batch, removing what is not
+    selected, and print the batch.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    batch = image_pipeline_service.export(uid)
+    if batch is None:
+        raise CliError(f"No batch {uid}.")
+    print_batch(batch, json)
+
+
+def lock_batch(batch_service: BatchService, uid: UUID, json: bool) -> None:
+    """Finish curating a batch, locking what it holds, and print it.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    print_batch(batch_service.set_as_locked(uid), json)
+
+
+def reopen_batch(batch_service: BatchService, uid: UUID, json: bool) -> None:
+    """Take a locked batch back into curation and print it.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    print_batch(batch_service.reopen(uid), json)
+
+
+def store_batch(
+    batch_service: BatchService,
+    metadata_export_service: MetadataExportService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Queue storing the images of a locked batch into a bundle of its own, and
+    print the batch.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    print_batch(metadata_export_service.store_batch(uid), json)
+
+
+def export_batch(
+    batch_service: BatchService,
+    metadata_export_service: MetadataExportService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Queue the export of the metadata of a batch stored on its own into its
+    bundle, and print the batch.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    print_batch(metadata_export_service.export_batch(uid), json)
+
+
+def delete_batch(
+    batch_service: BatchService,
+    deletion_service: DeletionService,
+    uid: UUID,
+    yes: bool,
+    json: bool,
+) -> None:
+    """Mark a batch as deleting, queue its deletion, and print it.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid, or ``yes`` is not given.
+    """
+    batch = require_batch(batch_service, uid)
+    confirm(yes, f"Deleting batch {batch.name} removes it and what it holds.")
+    print_batch(deletion_service.delete_batch(uid), json)
+
+
 ProjectOption = Annotated[
     UUID | None, typer.Option("--project", help="Only the batches of this project.")
 ]
@@ -247,4 +500,149 @@ def show_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
             container.get(SchemaService),
             uid,
             json,
+        )
+
+
+NameArgument = Annotated[str, typer.Argument(help="The name of the batch.")]
+InProjectOption = Annotated[
+    UUID, typer.Option("--project", help="The project to create the batch in.")
+]
+FileArgument = Annotated[
+    Path,
+    typer.Argument(
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="The file of search criteria, as uploaded in the web app.",
+    ),
+]
+ContentTypeOption = Annotated[
+    str | None,
+    typer.Option(
+        "--content-type",
+        help=(
+            "The content type of the file. Given by its extension if not: "
+            + ", ".join(CONTENT_TYPES)
+            + "."
+        ),
+    ),
+]
+
+
+@app.command("create")
+def create_command(
+    name: NameArgument,
+    project: InProjectOption,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Create a batch in a project."""
+    with ApplicationContainer.open(db_uri) as container:
+        create_batch(
+            container.get(BatchService),
+            container.get(ProjectService),
+            project,
+            name,
+            json,
+        )
+
+
+@app.command("search")
+def search_command(
+    uid: UUID,
+    file: FileArgument,
+    content_type: ContentTypeOption = None,
+    yes: Yes = False,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Search for the metadata and images of a batch.
+
+    Takes the criteria from a file, as uploaded in the web app. A batch searched
+    before is cleared out first, which needs --yes.
+    """
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        search_batch(
+            container.get(BatchService),
+            container.get(MetadataImportService),
+            uid,
+            file,
+            content_type,
+            yes,
+            json,
+        )
+
+
+@app.command("pre-process")
+def pre_process_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Pre-process the images of a searched batch.
+
+    What is not selected is removed from the batch first.
+    """
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        pre_process_batch(
+            container.get(BatchService), container.get(ImagePipelineService), uid, json
+        )
+
+
+@app.command("process")
+def process_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Process the images of a pre-processed batch.
+
+    Post-processes them, as Process in the web app does. What is not selected is
+    removed from the batch first.
+    """
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        process_batch(
+            container.get(BatchService), container.get(ImagePipelineService), uid, json
+        )
+
+
+@app.command("lock")
+def lock_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Finish curating a batch and lock what it holds.
+
+    As Complete on a batch in the web app does.
+    """
+    with ApplicationContainer.open(db_uri) as container:
+        lock_batch(container.get(BatchService), uid, json)
+
+
+@app.command("reopen")
+def reopen_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Take a locked batch back into curation."""
+    with ApplicationContainer.open(db_uri) as container:
+        reopen_batch(container.get(BatchService), uid, json)
+
+
+@app.command("store")
+def store_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Store the images of a locked batch into a bundle of its own.
+
+    Only where the application allows a batch to be exported on its own. After
+    this the batch cannot be reopened.
+    """
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        store_batch(
+            container.get(BatchService), container.get(MetadataExportService), uid, json
+        )
+
+
+@app.command("export")
+def export_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Export the metadata of a batch stored on its own into its bundle."""
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        export_batch(
+            container.get(BatchService), container.get(MetadataExportService), uid, json
+        )
+
+
+@app.command("delete")
+def delete_command(
+    uid: UUID, yes: Yes = False, db_uri: DbUri = "", json: Json = False
+) -> None:
+    """Delete a batch and what it holds. Needs --yes."""
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        delete_batch(
+            container.get(BatchService), container.get(DeletionService), uid, yes, json
         )

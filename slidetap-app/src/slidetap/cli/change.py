@@ -30,6 +30,10 @@ Without ``--apply`` the work is done and rolled back, so that what it reports
 is what an applied run would do. With it, a snapshot of the database is taken
 first, which ``slidetap db snapshot restore`` puts back, and the work is
 committed.
+
+A command that hands its work to the task queue cannot roll it back, so it
+acts at once. One that removes or clears out what is stored asks for
+:data:`Yes` instead, and is refused by :func:`confirm` without it.
 """
 
 import os
@@ -61,7 +65,32 @@ NoSnapshot = Annotated[
     ),
 ]
 
+Yes = Annotated[
+    bool,
+    typer.Option("--yes", help="Confirm removing or clearing out what is stored."),
+]
+
 ServiceType = TypeVar("ServiceType")
+
+
+def confirm(yes: bool, consequence: str) -> None:
+    """Refuse a command that removes or clears out what is stored unless it
+    was given ``--yes``.
+
+    Parameters
+    ----------
+    yes: bool
+        Whether the command was given ``--yes``.
+    consequence: str
+        What the command would do, said as a sentence.
+
+    Raises
+    ------
+    CliError
+        If the command was not given ``--yes``.
+    """
+    if not yes:
+        raise CliError(f"{consequence} Pass --yes to go ahead.")
 
 
 class ChangeRun:
