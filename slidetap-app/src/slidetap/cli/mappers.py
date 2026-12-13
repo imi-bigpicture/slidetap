@@ -27,13 +27,12 @@ omitted, by the ``SLIDETAP_DBURI`` environment variable, which is where the
 container reads it from.
 """
 
-import importlib
 import logging
-import os
 
 import typer
 from dishka import Container
 
+from slidetap.cli.context import ApplicationContainer
 from slidetap.migrations.cli import DbUri
 from slidetap.services import MapperMigrationService, MapperService
 
@@ -110,13 +109,6 @@ def set_up(db_uri: DbUri = "") -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)-5.5s [%(name)s] %(message)s"
     )
-    if db_uri:
-        # The container reads the database URL from the environment.
-        os.environ["SLIDETAP_DBURI"] = db_uri
-    module = importlib.import_module(f"{os.environ['SLIDETAP_TASK_APP']}.container")
-    container: Container = module.create_container()
-    try:
+    with ApplicationContainer.open(db_uri) as container:
         MapperSetUp.from_container(container).run()
-    finally:
-        container.close()
     print("Mappers set up.")

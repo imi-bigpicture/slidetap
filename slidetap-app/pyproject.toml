@@ -27,6 +27,7 @@ dependencies = [
 ]
 
 [project.scripts]
+slidetap = "slidetap.cli.main:run"
 slidetap-task-worker = "slidetap.task.worker_cli:main"
 slidetap-task-init-schema = "slidetap.task.init_schema_cli:main"
 slidetap-db = "slidetap.migrations.cli:app"

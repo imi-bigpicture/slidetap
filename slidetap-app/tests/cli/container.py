@@ -16,7 +16,7 @@
 
 import os
 
-from dishka import Container, make_container
+from dishka import Container, Provider, make_container
 from slidetap_example import (
     ExampleImageImportInterface,
     ExampleImagePreProcessor,
@@ -32,9 +32,9 @@ from slidetap.config import DatabaseConfig
 from slidetap.service_provider import ConfigProvider
 
 
-def create_container() -> Container:
+def create_container(*providers: Provider) -> Container:
     """Create a container of the example application, reading the database
-    from SLIDETAP_DBURI as an application does."""
+    from SLIDETAP_DBURI as an application does, with any further providers."""
     base_provider = BaseProvider(
         schema_interface=ExampleSchemaInterface,
         metadata_export_interface=ExampleMetadataExportInterface,
@@ -47,4 +47,4 @@ def create_container() -> Container:
         database_config=lambda: DatabaseConfig(os.environ["SLIDETAP_DBURI"], False)
     )
     config_provider.provide(ExampleConfig.parse, provides=ExampleConfig)
-    return make_container(base_provider, config_provider)
+    return make_container(base_provider, config_provider, *providers)
