@@ -57,6 +57,7 @@ from slidetap.orchestration import (
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
+    RemapService,
 )
 from slidetap.services import BatchService, ItemService, ProjectService, SchemaService
 
@@ -535,6 +536,57 @@ def delete_batch(
     return deletion_service.delete_batch(uid)
 
 
+def remap_batch(
+    batch_service: BatchService, remap_service: RemapService, uid: UUID, json: bool
+) -> Batch:
+    """Queue applying the mappers of the project to a batch again, and say so.
+
+    Raises
+    ------
+    CliError
+        If there is no batch with the uid.
+    """
+    require_batch(batch_service, uid)
+    batch = remap_service.remap_batch(uid)
+    if json:
+        print_json(batch)
+    else:
+        typer.echo(f"Remap of batch {batch.name} queued.")
+    return batch
+
+
+def finish_remap(
+    remap_service: RemapService,
+    batches: list[Batch],
+    waiting: Waiter | None,
+    what: str,
+) -> None:
+    """Wait, if asked, until the remaps queued for the batches are done.
+
+    A remap leaves the status of its batch as it was, so it is the task queue
+    that is waited on.
+
+    Raises
+    ------
+    CliError
+        If the remap of a batch failed, or the wait timed out or was stopped.
+    """
+    if waiting is None or len(batches) == 0:
+        return
+    waiting.wait(
+        lambda: any(remap_service.remapping_is_queued(batch.uid) for batch in batches),
+        what,
+    )
+    failed = [
+        batch.name for batch in batches if remap_service.remapping_failed(batch.uid)
+    ]
+    if failed:
+        raise CliError(
+            f"Remapping failed for batches {', '.join(failed)}, see slidetap task "
+            "list --status failed."
+        )
+
+
 ProjectOption = Annotated[
     UUID | None, typer.Option("--project", help="Only the batches of this project.")
 ]
@@ -786,3 +838,26 @@ def delete_command(
             container.get(BatchService), container.get(DeletionService), uid, yes
         )
         _finish(container, batch, waiting, json)
+
+
+@app.command("remap")
+def remap_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Apply the mappers of the project to a batch again.
+
+    As Remap on a batch in the web app does: only a batch that is searched,
+    pre-processed or processed is remapped, in a project that can be changed.
+    With --wait, a remap that fails makes the command fail.
+    """
+    waiting = waiter(wait, timeout)
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        remap_service = container.get(RemapService)
+        batch = remap_batch(container.get(BatchService), remap_service, uid, json)
+        finish_remap(
+            remap_service, [batch], waiting, f"the remap of batch {batch.name}"
+        )

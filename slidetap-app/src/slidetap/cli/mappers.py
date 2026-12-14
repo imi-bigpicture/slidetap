@@ -12,7 +12,8 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
-"""Commands that set up the stored mappers of an application.
+"""Commands that set up the stored mappers of an application, and list the
+mapping items the set-up no longer gives.
 
 ``slidetap-mappers set-up`` is a deploy step, run after ``slidetap-db upgrade``.
 It gives the stored mappers their family, migrates the mappers whose attributes
@@ -33,11 +34,12 @@ import typer
 from dishka import Container
 
 from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.output import Json, print_json, print_table
 from slidetap.migrations.cli import DbUri
 from slidetap.services import MapperMigrationService, MapperService
 
 app = typer.Typer(
-    help="Set up the stored mappers of a SlideTap application.",
+    help="Set up the stored mappers of a SlideTap application, and look at them.",
     no_args_is_help=True,
 )
 
@@ -112,3 +114,45 @@ def set_up(db_uri: DbUri = "") -> None:
     with ApplicationContainer.open(db_uri) as container:
         MapperSetUp.from_container(container).run()
     print("Mappers set up.")
+
+
+def list_stale_mapping_items(mapper_service: MapperService, json: bool) -> None:
+    """Print the stored mapping items of the application's mappers that the
+    mapper set-up no longer gives."""
+    stale = mapper_service.get_stale_mapping_items()
+    if json:
+        print_json(
+            [{"mapper": mapper, "mappingItem": mapping} for mapper, mapping in stale]
+        )
+        return
+    print_table(
+        ("mapper", "expression", "maps to", "hits", "uid"),
+        [
+            (
+                mapper.name,
+                mapping.expression,
+                mapping.attribute.display_value,
+                mapping.hits,
+                mapping.uid,
+            )
+            for mapper, mapping in stale
+        ],
+    )
+    if stale:
+        typer.echo(
+            "Nothing is removed. A mapping made by hand for one of these mappers "
+            "is listed too, as nothing stored tells it apart."
+        )
+
+
+@app.command("stale")
+def stale_command(db_uri: DbUri = "", json: Json = False) -> None:
+    """List the stored mapping items the mapper set-up no longer gives.
+
+    Setting up the mappers keeps a mapping item whose expression the
+    application's mappers no longer give, beside what replaced it. Nothing is
+    removed: a mapping made by hand for one of these mappers is listed too, as
+    nothing stored tells it apart.
+    """
+    with ApplicationContainer.open(db_uri) as container:
+        list_stale_mapping_items(container.get(MapperService), json)

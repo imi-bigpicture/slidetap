@@ -284,3 +284,66 @@ class TestReinjectingASheet:
 
         # Assert
         assert found == [he_staining]
+
+
+@pytest.mark.integration
+class TestStaleMappingItems:
+    @pytest.fixture()
+    def mapper(self, mapper_service: MapperService, schema: ExampleSchema) -> Mapper:
+        """A mapper of the stains nested in the staining of a slide."""
+        staining = schema.slide.attributes["staining"]
+        stain_uid = staining.attribute.uid  # type: ignore[attr-defined]
+        return mapper_service.get_or_create_mapper("stain", stain_uid, staining.uid)
+
+    def test_the_expressions_the_sheet_no_longer_gives_are_stale(
+        self, mapper_service: MapperService, mapper: Mapper
+    ):
+        """An expression changed since the sheet was first injected stays
+        stored beside its replacement, and is the one listed."""
+        # Arrange
+        mapper_service._mapper_injector = SheetInjector(
+            mapper, {"^HE$": "he", "PAS": "pas"}
+        )
+        mapper_service.inject_mappers()
+        mapper_service._mapper_injector = SheetInjector(
+            mapper, {"^HE$": "he", "^PAS$": "pas"}
+        )
+        mapper_service.inject_mappers()
+
+        # Act
+        stale = mapper_service.get_stale_mapping_items()
+
+        # Assert
+        assert [
+            (stale_mapper.name, mapping.expression) for stale_mapper, mapping in stale
+        ] == [("stain", "PAS")]
+        assert {
+            mapping.expression
+            for mapping in mapper_service.get_mappings_for_mapper(mapper.uid)
+        } == {"^HE$", "PAS", "^PAS$"}
+
+    def test_a_mapper_given_in_two_groups_is_compared_with_both(
+        self, mapper_service: MapperService, mapper: Mapper
+    ):
+        # Arrange
+        first = SheetInjector(mapper, {"^HE$": "he"})
+        second = SheetInjector(mapper, {"^PAS$": "pas"})
+        both = type(
+            "BothInjector",
+            (MapperInjectorInterface,),
+            {"inject": lambda self: [*first.inject(), *second.inject()]},
+        )()
+        mapper_service._mapper_injector = both
+        mapper_service.inject_mappers()
+
+        # Act
+        stale = mapper_service.get_stale_mapping_items()
+
+        # Assert
+        assert stale == []
+
+    def test_nothing_is_stale_without_a_mapper_injector(
+        self, mapper_service: MapperService
+    ):
+        # Act & Assert
+        assert mapper_service.get_stale_mapping_items() == []

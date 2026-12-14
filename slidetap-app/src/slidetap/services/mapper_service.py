@@ -726,6 +726,52 @@ class MapperService:
             )
             return [mapping.model for mapping in mappings]
 
+    def get_stale_mapping_items(self) -> list[tuple[Mapper, MappingItem]]:
+        """The stored mapping items of the plugin's mappers whose expressions
+        its mapper injector no longer gives.
+
+        Setting up the mappers adds and updates the mapping items the injector
+        gives, but keeps those it no longer gives, so an expression changed
+        since stays beside its replacement. A mapping item made by hand for one
+        of these mappers is among them too, as nothing stored tells the two
+        apart.
+
+        Returns
+        -------
+        list[tuple[Mapper, MappingItem]]
+            Each such mapping item with its mapper, by mapper and expression.
+        """
+        if self._mapper_injector is None:
+            return []
+        with self._database_service.get_session() as session:
+            # A mapper may be given in more than one group, so what is given for
+            # it is gathered before anything is compared.
+            given: dict[UUID, tuple[Mapper, set[str]]] = {}
+            for _, mappers in self._mapper_injector.inject():
+                for mapper, items in mappers:
+                    stored = self._database_service.get_mapper_for_schemas(
+                        session,
+                        mapper.attribute_schema_uid,
+                        mapper.root_attribute_schema_uid,
+                    )
+                    if stored is None:
+                        continue
+                    _, expressions = given.setdefault(stored.uid, (stored.model, set()))
+                    expressions.update(item.expression for item in items)
+            return [
+                (stored_mapper, mapping.model)
+                for stored_mapper, expressions in sorted(
+                    given.values(), key=lambda entry: entry[0].name
+                )
+                for mapping in sorted(
+                    self._database_service.get_mappings_for_mapper(
+                        session, stored_mapper.uid
+                    ),
+                    key=lambda mapping: mapping.expression,
+                )
+                if mapping.expression not in expressions
+            ]
+
     def get_mapping_for_attribute(self, attribute: Attribute) -> MappingItem | None:
         pass
 

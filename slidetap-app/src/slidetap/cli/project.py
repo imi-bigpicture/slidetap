@@ -13,7 +13,11 @@
 #    limitations under the License.
 
 """``slidetap project``: the projects of an application, to look at and to
-create, complete, export and delete as the web app does.
+create, complete, export, delete, remap and migrate as the web app does.
+
+A migration, under ``slidetap project migration``, is planned in the
+background, its attribute issues resolved, and then submitted, which completes
+it in the background; or reverted at any point before it is completed.
 
 Those that change a project open the task queue, so the application's
 ``create_container()`` must take further providers.
@@ -31,10 +35,11 @@ from slidetap.cli.batch import (
     batch_rows,
     describe_failed_images,
     failed_images,
+    finish_remap,
 )
 from slidetap.cli.change import Yes, confirm
 from slidetap.cli.context import ApplicationContainer
-from slidetap.cli.errors import CliError
+from slidetap.cli.errors import CliError, ExitCode
 from slidetap.cli.output import (
     Json,
     print_heading,
@@ -44,17 +49,36 @@ from slidetap.cli.output import (
 )
 from slidetap.cli.wait import TimeoutOption, Waiter, WaitOption, waiter
 from slidetap.migrations.cli import DbUri
-from slidetap.model import BatchStatus, Project, ProjectStatus
+from slidetap.model import (
+    BatchStatus,
+    MigrationStatus,
+    NotFoundError,
+    Project,
+    ProjectMigration,
+    ProjectStatus,
+)
 from slidetap.orchestration import (
     DeletionService,
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
+    ProjectRemap,
+    RemapService,
+    SchemaMigrationService,
 )
-from slidetap.services import BatchService, ItemService, ProjectService, SchemaService
+from slidetap.services import (
+    BatchService,
+    ItemService,
+    MigrationService,
+    ProjectService,
+    SchemaService,
+)
 
 app = typer.Typer(
-    help="Look at the projects, create, complete, export and delete them.",
+    help=(
+        "Look at the projects, create, complete, export, delete, remap and "
+        "migrate them."
+    ),
     no_args_is_help=True,
 )
 
@@ -273,6 +297,46 @@ def delete_project(
     return deletion_service.delete_project(uid)
 
 
+def remap_project(
+    project_service: ProjectService,
+    remap_service: RemapService,
+    uid: UUID,
+    json: bool,
+) -> ProjectRemap:
+    """Queue applying the mappers of a project again to each of its batches
+    that can be remapped, and print which were queued and which skipped.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid.
+    """
+    require_project(project_service, uid)
+    remap = remap_service.remap_project(uid)
+    if json:
+        print_json({"queued": remap.queued, "skipped": remap.skipped})
+        return remap
+    print_table(
+        ("uid", "name", "status", "remap"),
+        [
+            *(
+                (batch.uid, batch.name, batch.status, "queued")
+                for batch in remap.queued
+            ),
+            *(
+                (batch.uid, batch.name, batch.status, "skipped")
+                for batch in remap.skipped
+            ),
+        ],
+    )
+    if remap.skipped:
+        typer.echo(
+            "A batch is only remapped while searched, pre-processed or processed; "
+            "those skipped are left as they are."
+        )
+    return remap
+
+
 def _finish(
     container: Container, project: Project, waiting: Waiter | None, json: bool
 ) -> None:
@@ -370,3 +434,396 @@ def delete_command(
             container.get(ProjectService), container.get(DeletionService), uid, yes
         )
         _finish(container, project, waiting, json)
+
+
+@app.command("remap")
+def remap_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Apply the mappers of a project again to each batch that can be remapped.
+
+    Each batch is remapped as Remap on a batch in the web app does: only one
+    that is searched, pre-processed or processed, in a project that can be
+    changed. The others, such as those curated or stored, are listed as skipped
+    and left as they are, rather than stopping the rest. With --wait, a remap
+    that fails makes the command fail.
+    """
+    waiting = waiter(wait, timeout)
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        project_service = container.get(ProjectService)
+        remap_service = container.get(RemapService)
+        remap = remap_project(project_service, remap_service, uid, json)
+        name = require_project(project_service, uid).name
+        finish_remap(
+            remap_service, remap.queued, waiting, f"the remap of project {name}"
+        )
+
+
+migration_app = typer.Typer(
+    help="Migrate a project to the root schema of new projects.",
+    no_args_is_help=True,
+)
+app.add_typer(migration_app, name="migration")
+
+
+def current_migration(
+    migration_service: MigrationService, project_uid: UUID
+) -> ProjectMigration | None:
+    """The migration of a project, or None if it has none."""
+    try:
+        return migration_service.get(project_uid)
+    except NotFoundError:
+        return None
+
+
+def require_migration(
+    migration_service: MigrationService, project_uid: UUID
+) -> ProjectMigration:
+    """The migration of a project.
+
+    Raises
+    ------
+    CliError
+        If the project has no migration.
+    """
+    migration = current_migration(migration_service, project_uid)
+    if migration is None:
+        raise CliError(f"Project {project_uid} has no migration.")
+    return migration
+
+
+def open_issue_count(migration: ProjectMigration) -> int:
+    """How many attribute issues of a migration are not resolved."""
+    return sum(
+        1
+        for entity in migration.issues
+        for issue in entity.attribute_issues
+        if issue.resolved_at is None
+    )
+
+
+def migration_fields(migration: ProjectMigration) -> list[tuple[str, object]]:
+    """The fields of a migration worth reading at a glance."""
+    progress = migration.progress
+    return [
+        ("project", migration.project_uid),
+        ("status", migration.status),
+        ("error", migration.error),
+        (
+            "progress",
+            f"{progress.step.value} {progress.done}/{progress.total}"
+            if progress is not None
+            else None,
+        ),
+        ("from root", migration.source_root_schema_uid),
+        ("to root", migration.target_root_schema_uid),
+        ("open issues", open_issue_count(migration)),
+        ("created", migration.created),
+        ("updated", migration.updated),
+    ]
+
+
+def print_migration(migration: ProjectMigration, json: bool) -> None:
+    """Print a migration and its attribute issues."""
+    if json:
+        print_json(migration)
+    else:
+        print_record(migration_fields(migration))
+        print_heading("Attribute issues")
+        print_table(
+            ("uid", "entity", "problem", "resolved"),
+            [
+                (
+                    issue.uid,
+                    entity.identifier,
+                    issue.problem,
+                    issue.resolved_at is not None,
+                )
+                for entity in migration.issues
+                for issue in entity.attribute_issues
+            ],
+        )
+
+
+def finish_migration(migration: ProjectMigration, json: bool) -> None:
+    """Print a migration waited for.
+
+    Raises
+    ------
+    CliError
+        If the migration failed.
+    """
+    print_migration(migration, json)
+    if migration.status == MigrationStatus.FAILED:
+        raise CliError(
+            f"The migration of project {migration.project_uid} failed, revert it "
+            "with slidetap project migration revert."
+        )
+
+
+def wait_for_migration(
+    migration_service: MigrationService,
+    project_uid: UUID,
+    status: MigrationStatus,
+    waiting: Waiter,
+    what: str,
+) -> ProjectMigration | None:
+    """Wait until the migration of a project leaves a status, and return it as
+    it is then, or None if it is gone, as a completed migration is."""
+    # Read by the first ask of the wait, which is made at once.
+    latest: ProjectMigration | None = None
+
+    def is_running() -> bool:
+        nonlocal latest
+        latest = current_migration(migration_service, project_uid)
+        return latest is not None and latest.status == status
+
+    waiting.wait(is_running, what)
+    return latest
+
+
+def start_migration(
+    project_service: ProjectService,
+    migration_service: MigrationService,
+    schema_migration_service: SchemaMigrationService,
+    uid: UUID,
+    waiting: Waiter | None,
+    json: bool,
+) -> None:
+    """Start the migration of a project, and print it, once planned if waited
+    for.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid, or planning failed, or the wait
+        timed out or was stopped.
+    """
+    project = require_project(project_service, uid)
+    migration = schema_migration_service.start(uid)
+    if waiting is not None:
+        planned = wait_for_migration(
+            migration_service,
+            uid,
+            MigrationStatus.PLANNING,
+            waiting,
+            f"planning the migration of project {project.name}",
+        )
+        if planned is None:
+            raise CliError(f"The migration of project {project.name} was reverted.")
+        finish_migration(planned, json)
+        return
+    print_migration(migration, json)
+
+
+def show_migration(
+    project_service: ProjectService,
+    migration_service: MigrationService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Print the migration of a project and its attribute issues.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid, or it has no migration.
+    """
+    require_project(project_service, uid)
+    print_migration(require_migration(migration_service, uid), json)
+
+
+def leave_issue_empty(
+    project_service: ProjectService,
+    migration_service: MigrationService,
+    uid: UUID,
+    issue_uid: UUID,
+    json: bool,
+) -> None:
+    """Resolve an attribute issue by leaving the attribute empty, or accepting
+    it as dropped, and print the issue.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid, or it has no migration.
+    """
+    require_project(project_service, uid)
+    require_migration(migration_service, uid)
+    issue = migration_service.resolve(uid, issue_uid, None)
+    if json:
+        print_json(issue)
+    else:
+        typer.echo(f"Attribute issue {issue.uid} resolved, left empty.")
+
+
+def submit_migration(
+    project_service: ProjectService,
+    migration_service: MigrationService,
+    schema_migration_service: SchemaMigrationService,
+    uid: UUID,
+    waiting: Waiter | None,
+    json: bool,
+) -> None:
+    """Submit the migration of a project, and print it, or the migrated
+    project once completed if waited for.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid, it has no migration, completing it
+        failed, or the wait timed out or was stopped.
+    """
+    project = require_project(project_service, uid)
+    require_migration(migration_service, uid)
+    migration = schema_migration_service.submit(uid)
+    if waiting is None:
+        print_migration(migration, json)
+        return
+    completed = wait_for_migration(
+        migration_service,
+        uid,
+        MigrationStatus.COMPLETING,
+        waiting,
+        f"completing the migration of project {project.name}",
+    )
+    if completed is not None:
+        finish_migration(completed, json)
+        return
+    print_project(require_project(project_service, uid), json)
+
+
+def revert_migration(
+    project_service: ProjectService,
+    migration_service: MigrationService,
+    uid: UUID,
+    json: bool,
+) -> None:
+    """Revert the migration of a project, and print the project.
+
+    Raises
+    ------
+    CliError
+        If there is no project with the uid, or it has no migration.
+    """
+    require_project(project_service, uid)
+    require_migration(migration_service, uid)
+    print_project(migration_service.revert(uid), json)
+
+
+IssueArgument = Annotated[
+    UUID, typer.Argument(help="The attribute issue, as show lists it.")
+]
+EmptyOption = Annotated[
+    bool,
+    typer.Option(
+        "--empty",
+        help="Leave the attribute empty, or accept it as dropped.",
+    ),
+]
+
+
+@migration_app.command("start")
+def migration_start_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Start migrating a project to the root schema of new projects.
+
+    The migration is planned in the background, and nothing of the project can
+    be changed until it is submitted and completed, or reverted. Refused where
+    the web app refuses it, such as for a project with a curated or stored
+    batch. With --wait, waits until it is planned.
+    """
+    waiting = waiter(wait, timeout)
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        start_migration(
+            container.get(ProjectService),
+            container.get(MigrationService),
+            container.get(SchemaMigrationService),
+            uid,
+            waiting,
+            json,
+        )
+
+
+@migration_app.command("show")
+def migration_show_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Show the migration of a project and its attribute issues."""
+    with ApplicationContainer.open(db_uri) as container:
+        show_migration(
+            container.get(ProjectService), container.get(MigrationService), uid, json
+        )
+
+
+@migration_app.command("resolve")
+def migration_resolve_command(
+    uid: UUID,
+    issue: IssueArgument,
+    empty: EmptyOption = False,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Resolve an attribute issue of a migration by leaving it empty.
+
+    Takes --empty, which leaves the attribute empty or accepts it as dropped. An
+    issue is resolved with a value in the web app.
+    """
+    if not empty:
+        raise CliError(
+            "Give --empty: an issue is resolved with a value in the web app.",
+            ExitCode.USAGE,
+        )
+    with ApplicationContainer.open(db_uri) as container:
+        leave_issue_empty(
+            container.get(ProjectService),
+            container.get(MigrationService),
+            uid,
+            issue,
+            json,
+        )
+
+
+@migration_app.command("submit")
+def migration_submit_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Complete a migration whose attribute issues are all resolved.
+
+    The migration is completed in the background. With --wait, waits until it
+    is, and prints the migrated project.
+    """
+    waiting = waiter(wait, timeout)
+    with ApplicationContainer.open(db_uri, with_queue=True) as container:
+        submit_migration(
+            container.get(ProjectService),
+            container.get(MigrationService),
+            container.get(SchemaMigrationService),
+            uid,
+            waiting,
+            json,
+        )
+
+
+@migration_app.command("revert")
+def migration_revert_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+    """Revert the migration of a project, leaving the project as it was.
+
+    Also for a migration that failed. Nothing of the project is changed until a
+    migration is completed.
+    """
+    with ApplicationContainer.open(db_uri) as container:
+        revert_migration(
+            container.get(ProjectService), container.get(MigrationService), uid, json
+        )
