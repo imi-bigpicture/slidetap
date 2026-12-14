@@ -17,8 +17,9 @@ task queue.
 
 They put the services of :mod:`slidetap.services` together with the
 :class:`~slidetap.task.Scheduler`: searching a batch, processing and storing
-its images, exporting, deleting. The web app and the ``slidetap`` command both reach
-them, so that a batch is processed the same way whoever asks.
+its images, exporting, deleting, remapping, migrating. The web app and the
+``slidetap`` command both reach them, so that a batch is processed the same way
+whoever asks.
 
 They sit apart from :mod:`slidetap.services` because they defer tasks, and the
 tasks use those services.
@@ -30,6 +31,8 @@ from slidetap.orchestration.deletion_service import DeletionService
 from slidetap.orchestration.image_pipeline_service import ImagePipelineService
 from slidetap.orchestration.metadata_export_service import MetadataExportService
 from slidetap.orchestration.metadata_import_service import MetadataImportService
+from slidetap.orchestration.remap_service import ProjectRemap, RemapService
+from slidetap.orchestration.schema_migration_service import SchemaMigrationService
 from slidetap.orchestration.task_queue_service import TaskQueueService
 from slidetap.task.scheduler import Scheduler
 
@@ -51,6 +54,8 @@ def provide_orchestration(provider: Provider) -> None:
     provider.provide(ImagePipelineService)
     provider.provide(TaskQueueService)
     provider.provide(DeletionService)
+    provider.provide(RemapService)
+    provider.provide(SchemaMigrationService)
 
 
 class OrchestrationProvider(Provider):
@@ -68,6 +73,9 @@ __all__ = [
     "MetadataExportService",
     "MetadataImportService",
     "OrchestrationProvider",
+    "ProjectRemap",
+    "RemapService",
+    "SchemaMigrationService",
     "TaskQueueService",
     "provide_orchestration",
 ]

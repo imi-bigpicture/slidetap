@@ -53,6 +53,7 @@ from slidetap.model import (
     UnmappedValue,
     UnmappedValueRemap,
 )
+from slidetap.model.batch_status import REMAPPABLE_BATCH_STATUSES
 from slidetap.model.mapper import MapperCreate, MappingItemCreate
 from slidetap.services.attribute_service import AttributeService
 from slidetap.services.database_service import DatabaseService
@@ -143,14 +144,6 @@ class MapperIndex:
 
 class MapperService:
     """Mapper service should be used to interface with mappers."""
-
-    _STABLE_BATCH_STATUSES = frozenset(
-        {
-            BatchStatus.METADATA_SEARCH_COMPLETE,
-            BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
-            BatchStatus.IMAGE_POST_PROCESSING_COMPLETE,
-        }
-    )
 
     def __init__(
         self,
@@ -1613,7 +1606,7 @@ class MapperService:
             remapped = skipped = 0
             for item_uid, attributes in attributes_by_item.items():
                 item = self._database_service.get_item(session, item_uid)
-                if item.batch.status not in self._STABLE_BATCH_STATUSES:
+                if item.batch.status not in REMAPPABLE_BATCH_STATUSES:
                     skipped += 1
                     continue
                 self._remap_item_attributes(session, item, project_mappers, attributes)
@@ -1622,7 +1615,7 @@ class MapperService:
             return UnmappedValueRemap(remapped_items=remapped, skipped_items=skipped)
 
     def _require_stable_batch(self, status: BatchStatus, batch_uid: UUID) -> None:
-        if status not in self._STABLE_BATCH_STATUSES:
+        if status not in REMAPPABLE_BATCH_STATUSES:
             raise NotAllowedActionError(
                 f"Cannot remap batch {batch_uid}: batch is in transient "
                 f"status {status.name}."

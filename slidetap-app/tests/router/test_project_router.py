@@ -43,6 +43,7 @@ from slidetap.orchestration import (
     DeletionService,
     ImagePipelineService,
     MetadataExportService,
+    SchemaMigrationService,
 )
 from slidetap.services import ItemGroupingService, ItemService, MigrationService
 from slidetap.services.project_service import ProjectService
@@ -129,6 +130,12 @@ def project_router_app(
     service_provider.provide(lambda: login_service, provides=LoginService)
     service_provider.provide(lambda: project_service, provides=ProjectService)
     service_provider.provide(lambda: migration_service, provides=MigrationService)
+    # The real one, so that what the routes ask of the migration service and
+    # the scheduler through it is what is tested.
+    service_provider.provide(
+        lambda: SchemaMigrationService(migration_service, scheduler),
+        provides=SchemaMigrationService,
+    )
     service_provider.provide(lambda: scheduler, provides=Scheduler)
     service_provider.provide(lambda: item_service, provides=ItemService)
     service_provider.provide(

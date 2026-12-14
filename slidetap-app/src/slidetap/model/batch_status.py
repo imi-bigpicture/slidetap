@@ -83,3 +83,13 @@ RUNNING_BATCH_STATUSES = frozenset(
     }
 )
 """Statuses in which a worker is writing to the batch."""
+
+REMAPPABLE_BATCH_STATUSES = frozenset(
+    {
+        BatchStatus.METADATA_SEARCH_COMPLETE,
+        BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
+        BatchStatus.IMAGE_POST_PROCESSING_COMPLETE,
+    }
+)
+"""Statuses in which the mappers can be applied to a batch again: searched,
+pre-processed or processed, with no worker writing to it and nothing stored."""

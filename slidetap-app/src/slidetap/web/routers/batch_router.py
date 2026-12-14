@@ -51,6 +51,7 @@ from slidetap.orchestration import (
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
+    RemapService,
 )
 from slidetap.services import (
     BatchService,
@@ -540,36 +541,25 @@ def get_batch(
 @batch_router.post("/batch/{batch_uid}/remap")
 def remap_batch(
     batch_uid: UUID,
-    batch_service: FromDishka[BatchService],
-    scheduler: FromDishka[Scheduler],
+    remap_service: FromDishka[RemapService],
     logger: Logger,
 ) -> StatusResponse:
     """Schedule a remap of every attribute in the batch.
 
-    Refuses if the batch is in a transient or terminal state. The
-    work itself runs in a background task; the response returns
-    immediately.
+    Refused unless the batch is searched, pre-processed or processed, in a
+    project that can be changed. The work itself runs in a background task;
+    the response returns immediately.
     """
-    batch = batch_service.get_optional(batch_uid)
-    if batch is None:
-        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Batch not found")
-    if batch.status not in {
-        BatchStatus.METADATA_SEARCH_COMPLETE,
-        BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
-        BatchStatus.IMAGE_POST_PROCESSING_COMPLETE,
-    }:
-        raise HTTPException(
-            status_code=HTTPStatus.CONFLICT,
-            detail=(
-                f"Cannot remap batch in status {batch.status.name}; "
-                "wait for the current operation to finish."
-            ),
-        )
-    # Refused here rather than by the task, which nobody would hear.
-    batch_service.assert_can_change(batch_uid)
-    logger.info(f"Scheduling remap for batch {batch_uid}.")
     try:
-        scheduler.remap_batch_attributes(batch_uid)
+        remap_service.remap_batch(batch_uid)
+    except NotFoundError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND, detail="Batch not found"
+        ) from exception
+    except NotAllowedActionError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT, detail=str(exception)
+        ) from exception
     except Exception as exception:
         logger.error(f"Failed to schedule remap of batch {batch_uid}", exc_info=True)
         raise HTTPException(

@@ -46,6 +46,7 @@ from slidetap.orchestration import (
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
+    SchemaMigrationService,
 )
 from slidetap.services import (
     ItemGroupingService,
@@ -54,7 +55,6 @@ from slidetap.services import (
     ProjectService,
     ValidationService,
 )
-from slidetap.task import Scheduler
 from slidetap.web.routers.dependencies import create_logger_dependency
 from slidetap.web.routers.responses import RepseudonymizeResponse, StatusResponse
 from slidetap.web.services.login_service import require_valid_token
@@ -525,9 +525,7 @@ def get_project_migration(
 @project_router.post("/project/{project_uid}/migration")
 def create_project_migration(
     project_uid: UUID,
-    migration_service: FromDishka[MigrationService],
-    scheduler: FromDishka[Scheduler],
-    logger: Logger,
+    schema_migration_service: FromDishka[SchemaMigrationService],
 ) -> ProjectMigration:
     """Create the migration of the project to another root schema.
 
@@ -554,22 +552,18 @@ def create_project_migration(
         If there is no such project (404).
     """
     try:
-        migration = migration_service.create(project_uid)
+        return schema_migration_service.start(project_uid)
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    try:
-        scheduler.plan_migration(project_uid)
+    except NotFoundError:
+        raise
     except Exception as exception:
-        # Set as migrating already, and nothing would ever plan it.
-        logger.error(f"Failed to start migrating project {project_uid}", exc_info=True)
-        migration_service.revert(project_uid)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to start the migration",
         ) from exception
-    return migration
 
 
 @project_router.put(
@@ -618,9 +612,7 @@ def resolve_project_migration_attribute_issue(
 @project_router.post("/project/{project_uid}/migration/submit")
 def submit_project_migration(
     project_uid: UUID,
-    migration_service: FromDishka[MigrationService],
-    scheduler: FromDishka[Scheduler],
-    logger: Logger,
+    schema_migration_service: FromDishka[SchemaMigrationService],
 ) -> ProjectMigration:
     """Complete the migration of the project, with every attribute issue
     resolved, in a task.
@@ -645,24 +637,18 @@ def submit_project_migration(
         If there is no such project, or it has no migration (404).
     """
     try:
-        migration = migration_service.submit(project_uid)
+        return schema_migration_service.submit(project_uid)
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    try:
-        scheduler.complete_migration(project_uid)
+    except NotFoundError:
+        raise
     except Exception as exception:
-        logger.error(
-            f"Failed to start completing the migration of project {project_uid}",
-            exc_info=True,
-        )
-        migration_service.resume_curating(project_uid)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to start completing the migration",
         ) from exception
-    return migration
 
 
 @project_router.delete("/project/{project_uid}/migration")
