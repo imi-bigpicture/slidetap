@@ -34,11 +34,15 @@ from slidetap.model import (
     BatchCreate,
     BatchStatus,
     File,
+    ImageStatus,
     MissingPseudonymsError,
     NotAllowedActionError,
     NotFoundError,
     Project,
     ProjectNotCompletedError,
+    ProjectStatus,
+    RootSchema,
+    RootSchemaIndex,
 )
 from slidetap.orchestration import (
     DeletionService,
@@ -46,7 +50,12 @@ from slidetap.orchestration import (
     MetadataExportService,
     MetadataImportService,
 )
-from slidetap.services import BatchService, ProjectService
+from slidetap.services import (
+    BatchService,
+    ItemService,
+    ProjectService,
+    SchemaService,
+)
 
 pytestmark = pytest.mark.unittest
 
@@ -82,6 +91,22 @@ def deletion_service(decoy: Decoy) -> DeletionService:
 
 
 @pytest.fixture
+def item_service(decoy: Decoy) -> ItemService:
+    return decoy.mock(cls=ItemService)
+
+
+@pytest.fixture
+def schema_service(decoy: Decoy) -> SchemaService:
+    return decoy.mock(cls=SchemaService)
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Waiting asks again at once."""
+    monkeypatch.setattr("slidetap.cli.wait.INTERVAL", 0)
+
+
+@pytest.fixture
 def opened_with_queue(
     decoy: Decoy,
     batch_service: BatchService,
@@ -90,6 +115,8 @@ def opened_with_queue(
     metadata_export_service: MetadataExportService,
     image_pipeline_service: ImagePipelineService,
     deletion_service: DeletionService,
+    item_service: ItemService,
+    schema_service: SchemaService,
     monkeypatch: pytest.MonkeyPatch,
 ) -> list[bool]:
     """The application's container, a decoy giving the services. Records
@@ -102,6 +129,8 @@ def opened_with_queue(
         MetadataExportService: metadata_export_service,
         ImagePipelineService: image_pipeline_service,
         DeletionService: deletion_service,
+        ItemService: item_service,
+        SchemaService: schema_service,
     }
     for service_type, service in services.items():
         decoy.when(container.get(service_type)).then_return(service)
@@ -783,3 +812,271 @@ class TestProjectSteps:
         # Assert
         assert exit_code == ExitCode.OK
         assert opened_with_queue == [True]
+
+
+class TestWait:
+    @pytest.fixture
+    def failed_images(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        schema_service: SchemaService,
+        item_service: ItemService,
+        project: Project,
+        schema: RootSchema,
+    ) -> dict[ImageStatus, int]:
+        """How many images of the batch are in each status, none unless set."""
+        decoy.when(project_service.get(project.uid)).then_return(project)
+        root = decoy.mock(cls=RootSchemaIndex)
+        decoy.when(root.images).then_return(schema.images)
+        decoy.when(schema_service.root_of_dataset(project.dataset_uid)).then_return(
+            root
+        )
+        counts: dict[ImageStatus, int] = {}
+
+        def count(
+            schema_uid: UUID,
+            dataset_uid: UUID,
+            batch_uid: UUID,
+            status_filter: list[ImageStatus],
+        ) -> int:
+            return sum(counts.get(status, 0) for status in status_filter)
+
+        decoy.when(
+            item_service.get_count_for_schema(
+                matchers.Anything(),
+                matchers.Anything(),
+                matchers.Anything(),
+                status_filter=matchers.Anything(),
+            )
+        ).then_do(count)
+        return counts
+
+    @pytest.mark.usefixtures("failed_images")
+    def test_process_waits_until_the_images_are_processed(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        image_pipeline_service: ImagePipelineService,
+        batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        processing = in_status(batch, BatchStatus.IMAGE_POST_PROCESSING)
+        decoy.when(batch_service.get_optional(batch.uid)).then_return(
+            in_status(batch, BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE),
+            processing,
+            processing,
+            in_status(batch, BatchStatus.IMAGE_POST_PROCESSING_COMPLETE),
+        )
+        decoy.when(image_pipeline_service.export(batch.uid)).then_return(processing)
+
+        # Act
+        exit_code, out, err = run(
+            capsys, "batch", "process", str(batch.uid), "--wait", "--json"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.OK
+        assert (
+            json.loads(out)["status"]
+            == BatchStatus.IMAGE_POST_PROCESSING_COMPLETE.value
+        )
+        assert err == "Waiting for batch batch name...\n"
+
+    def test_images_that_failed_fail_the_command(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        image_pipeline_service: ImagePipelineService,
+        batch: Batch,
+        failed_images: dict[ImageStatus, int],
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        failed_images[ImageStatus.POST_PROCESSING_FAILED] = 2
+        failed_images[ImageStatus.DOWNLOADING_FAILED] = 1
+        decoy.when(batch_service.get_optional(batch.uid)).then_return(
+            in_status(batch, BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE),
+            in_status(batch, BatchStatus.IMAGE_POST_PROCESSING_COMPLETE),
+        )
+        decoy.when(image_pipeline_service.export(batch.uid)).then_return(
+            in_status(batch, BatchStatus.IMAGE_POST_PROCESSING)
+        )
+
+        # Act
+        exit_code, _, err = run(capsys, "batch", "process", str(batch.uid), "--wait")
+
+        # Assert
+        assert exit_code == ExitCode.FAILED
+        assert err == (
+            "Error: Batch batch name: 3 images failed: downloading_failed 1, "
+            "post_processing_failed 2.\n"
+        )
+
+    def test_delete_waits_until_the_batch_is_gone(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        deletion_service: DeletionService,
+        batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        deleting = in_status(batch, BatchStatus.DELETING)
+        decoy.when(batch_service.get_optional(batch.uid)).then_return(
+            batch, deleting, None
+        )
+        decoy.when(deletion_service.delete_batch(batch.uid)).then_return(deleting)
+
+        # Act
+        exit_code, out, _ = run(
+            capsys, "batch", "delete", str(batch.uid), "--yes", "--wait"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.OK
+        assert out == "Batch batch name is deleted.\n"
+
+    def test_running_past_the_timeout_times_out(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        metadata_export_service: MetadataExportService,
+        known_batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        storing = in_status(known_batch, BatchStatus.IMAGE_STORING)
+        decoy.when(batch_service.get_optional(known_batch.uid)).then_return(
+            known_batch, storing
+        )
+        decoy.when(metadata_export_service.store_batch(known_batch.uid)).then_return(
+            storing
+        )
+
+        # Act
+        exit_code, out, err = run(
+            capsys,
+            "batch",
+            "store",
+            str(known_batch.uid),
+            "--wait",
+            "--timeout",
+            "0",
+        )
+
+        # Assert
+        assert exit_code == ExitCode.TIMED_OUT
+        assert out == ""
+        assert err.endswith(
+            "Error: Batch batch name is still running after 0 seconds. "
+            "It goes on in the background.\n"
+        )
+
+    def test_a_timeout_without_wait_is_a_usage_error(
+        self,
+        known_batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Act
+        exit_code, _, err = run(
+            capsys, "batch", "process", str(known_batch.uid), "--timeout", "5"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.USAGE
+        assert err == "Error: --timeout needs --wait.\n"
+        assert opened_with_queue == []
+
+    @pytest.mark.usefixtures("failed_images")
+    def test_complete_waits_until_every_batch_is_stored(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        batch_service: BatchService,
+        image_pipeline_service: ImagePipelineService,
+        known_project: Project,
+        batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        decoy.when(batch_service.get_all(project_uid=known_project.uid)).then_return(
+            [in_status(batch, BatchStatus.IMAGE_STORING)],
+            [in_status(batch, BatchStatus.COMPLETED)],
+        )
+        decoy.when(
+            image_pipeline_service.complete_project(known_project.uid)
+        ).then_return(known_project)
+
+        # Act
+        exit_code, out, _ = run(
+            capsys, "project", "complete", str(known_project.uid), "--wait"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.OK
+        assert str(known_project.uid) in out
+
+    @pytest.mark.usefixtures("failed_images")
+    def test_a_batch_that_failed_fails_the_project(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        image_pipeline_service: ImagePipelineService,
+        known_project: Project,
+        batch: Batch,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        decoy.when(batch_service.get_all(project_uid=known_project.uid)).then_return(
+            [in_status(batch, BatchStatus.FAILED)]
+        )
+        decoy.when(
+            image_pipeline_service.complete_project(known_project.uid)
+        ).then_return(known_project)
+
+        # Act
+        exit_code, _, err = run(
+            capsys, "project", "complete", str(known_project.uid), "--wait"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.FAILED
+        assert err == (
+            f"Error: Project {known_project.name}: batches failed: batch name.\n"
+        )
+
+    def test_project_delete_waits_until_the_project_is_gone(
+        self,
+        decoy: Decoy,
+        project_service: ProjectService,
+        batch_service: BatchService,
+        deletion_service: DeletionService,
+        project: Project,
+        opened_with_queue: list[bool],
+        capsys: pytest.CaptureFixture[str],
+    ):
+        # Arrange
+        deleting = project.model_copy(update={"status": ProjectStatus.DELETING})
+        decoy.when(project_service.get_optional(project.uid)).then_return(
+            project, deleting, None
+        )
+        decoy.when(batch_service.get_all(project_uid=project.uid)).then_return([])
+        decoy.when(deletion_service.delete_project(project.uid)).then_return(deleting)
+
+        # Act
+        exit_code, out, _ = run(
+            capsys, "project", "delete", str(project.uid), "--yes", "--wait", "--json"
+        )
+
+        # Assert
+        assert exit_code == ExitCode.OK
+        assert out == "null\n"

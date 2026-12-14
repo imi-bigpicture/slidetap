@@ -28,6 +28,7 @@ from typing import Annotated
 from uuid import UUID
 
 import typer
+from dishka import Container
 
 from slidetap.cli.change import Yes, confirm
 from slidetap.cli.context import ApplicationContainer
@@ -39,6 +40,7 @@ from slidetap.cli.output import (
     print_record,
     print_table,
 )
+from slidetap.cli.wait import TimeoutOption, Waiter, WaitOption, waiter
 from slidetap.migrations.cli import DbUri
 from slidetap.model import (
     Batch,
@@ -49,6 +51,7 @@ from slidetap.model import (
     ImageStatus,
 )
 from slidetap.model.base_model import CamelCaseBaseModel
+from slidetap.model.batch_status import RUNNING_BATCH_STATUSES
 from slidetap.orchestration import (
     DeletionService,
     ImagePipelineService,
@@ -259,6 +262,92 @@ def print_batch(batch: Batch, json: bool) -> None:
         raise CliError(f"Batch {batch.name} failed, see its status message.")
 
 
+WAITED_BATCH_STATUSES = RUNNING_BATCH_STATUSES | {
+    BatchStatus.EXPORTING,
+    BatchStatus.DELETING,
+}
+"""The statuses of a batch that ``--wait`` waits for it to leave."""
+
+FAILED_IMAGE_STATUSES = (
+    ImageStatus.DOWNLOADING_FAILED,
+    ImageStatus.PRE_PROCESSING_FAILED,
+    ImageStatus.POST_PROCESSING_FAILED,
+    ImageStatus.STORING_FAILED,
+)
+
+
+def failed_images(
+    project_service: ProjectService,
+    item_service: ItemService,
+    schema_service: SchemaService,
+    batch: Batch,
+) -> dict[str, int]:
+    """How many images of a batch are in each failed status any is in."""
+    dataset_uid = project_service.get(batch.project_uid).dataset_uid
+    image_schemas = schema_service.root_of_dataset(dataset_uid).images.values()
+    counts = {
+        image_status.name.lower(): sum(
+            item_service.get_count_for_schema(
+                image_schema.uid, dataset_uid, batch.uid, status_filter=[image_status]
+            )
+            for image_schema in image_schemas
+        )
+        for image_status in FAILED_IMAGE_STATUSES
+    }
+    return {name: count for name, count in counts.items() if count > 0}
+
+
+def describe_failed_images(failed: dict[str, int]) -> str:
+    """Failed images by status, such as "3 images failed: downloading_failed 3"."""
+    return f"{sum(failed.values())} images failed: " + ", ".join(
+        f"{name} {count}" for name, count in failed.items()
+    )
+
+
+def finish_batch(
+    batch_service: BatchService,
+    project_service: ProjectService,
+    item_service: ItemService,
+    schema_service: SchemaService,
+    batch: Batch,
+    waiter: Waiter | None,
+    json: bool,
+) -> None:
+    """Print a batch a step queued work for, once the work is done if waited
+    for.
+
+    A batch deleted while waited for is said to be, or printed as ``null``
+    with ``json``.
+
+    Raises
+    ------
+    CliError
+        If the batch failed, an image of it failed, or the wait timed out or was
+        stopped.
+    """
+    if waiter is None:
+        print_batch(batch, json)
+        return
+    latest: Batch | None = batch
+
+    def is_running() -> bool:
+        nonlocal latest
+        latest = batch_service.get_optional(batch.uid)
+        return latest is not None and latest.status in WAITED_BATCH_STATUSES
+
+    waiter.wait(is_running, f"batch {batch.name}")
+    if latest is None:
+        if json:
+            print_json(None)
+        else:
+            typer.echo(f"Batch {batch.name} is deleted.")
+        return
+    print_batch(latest, json)
+    failed = failed_images(project_service, item_service, schema_service, latest)
+    if failed:
+        raise CliError(f"Batch {latest.name}: {describe_failed_images(failed)}.")
+
+
 CONTENT_TYPES = {
     ".json": "application/json",
     ".csv": "text/csv",
@@ -309,10 +398,8 @@ def search_batch(
     path: Path,
     content_type: str | None,
     yes: bool,
-    json: bool,
-) -> None:
-    """Queue the metadata search of a batch with the criteria in a file, and
-    print the batch.
+) -> Batch:
+    """Queue the metadata search of a batch with the criteria in a file.
 
     Searching a batch that has been searched clears out what it holds first, so
     that needs ``yes``.
@@ -330,17 +417,16 @@ def search_batch(
         searched = metadata_import_service.search(
             uid, File(path.name, content_type or content_type_of(path), stream)
         )
-    print_batch(searched, json)
+    return searched
 
 
 def pre_process_batch(
     batch_service: BatchService,
     image_pipeline_service: ImagePipelineService,
     uid: UUID,
-    json: bool,
-) -> None:
+) -> Batch:
     """Queue the pre-processing of the images of a batch, removing what is not
-    selected, and print the batch.
+    selected.
 
     Raises
     ------
@@ -351,17 +437,16 @@ def pre_process_batch(
     batch = image_pipeline_service.pre_process_batch(uid)
     if batch is None:
         raise CliError(f"No batch {uid}.")
-    print_batch(batch, json)
+    return batch
 
 
 def process_batch(
     batch_service: BatchService,
     image_pipeline_service: ImagePipelineService,
     uid: UUID,
-    json: bool,
-) -> None:
+) -> Batch:
     """Queue the post-processing of the images of a batch, removing what is not
-    selected, and print the batch.
+    selected.
 
     Raises
     ------
@@ -372,7 +457,7 @@ def process_batch(
     batch = image_pipeline_service.export(uid)
     if batch is None:
         raise CliError(f"No batch {uid}.")
-    print_batch(batch, json)
+    return batch
 
 
 def lock_batch(batch_service: BatchService, uid: UUID, json: bool) -> None:
@@ -403,10 +488,8 @@ def store_batch(
     batch_service: BatchService,
     metadata_export_service: MetadataExportService,
     uid: UUID,
-    json: bool,
-) -> None:
-    """Queue storing the images of a locked batch into a bundle of its own, and
-    print the batch.
+) -> Batch:
+    """Queue storing the images of a locked batch into a bundle of its own.
 
     Raises
     ------
@@ -414,17 +497,16 @@ def store_batch(
         If there is no batch with the uid.
     """
     require_batch(batch_service, uid)
-    print_batch(metadata_export_service.store_batch(uid), json)
+    return metadata_export_service.store_batch(uid)
 
 
 def export_batch(
     batch_service: BatchService,
     metadata_export_service: MetadataExportService,
     uid: UUID,
-    json: bool,
-) -> None:
+) -> Batch:
     """Queue the export of the metadata of a batch stored on its own into its
-    bundle, and print the batch.
+    bundle.
 
     Raises
     ------
@@ -432,7 +514,7 @@ def export_batch(
         If there is no batch with the uid.
     """
     require_batch(batch_service, uid)
-    print_batch(metadata_export_service.export_batch(uid), json)
+    return metadata_export_service.export_batch(uid)
 
 
 def delete_batch(
@@ -440,9 +522,8 @@ def delete_batch(
     deletion_service: DeletionService,
     uid: UUID,
     yes: bool,
-    json: bool,
-) -> None:
-    """Mark a batch as deleting, queue its deletion, and print it.
+) -> Batch:
+    """Mark a batch as deleting and queue its deletion.
 
     Raises
     ------
@@ -451,7 +532,7 @@ def delete_batch(
     """
     batch = require_batch(batch_service, uid)
     confirm(yes, f"Deleting batch {batch.name} removes it and what it holds.")
-    print_batch(deletion_service.delete_batch(uid), json)
+    return deletion_service.delete_batch(uid)
 
 
 ProjectOption = Annotated[
@@ -547,12 +628,29 @@ def create_command(
         )
 
 
+def _finish(
+    container: Container, batch: Batch, waiting: Waiter | None, json: bool
+) -> None:
+    """Print a batch a command queued work for, as :func:`finish_batch` does."""
+    finish_batch(
+        container.get(BatchService),
+        container.get(ProjectService),
+        container.get(ItemService),
+        container.get(SchemaService),
+        batch,
+        waiting,
+        json,
+    )
+
+
 @app.command("search")
 def search_command(
     uid: UUID,
     file: FileArgument,
     content_type: ContentTypeOption = None,
     yes: Yes = False,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
     db_uri: DbUri = "",
     json: Json = False,
 ) -> None:
@@ -561,41 +659,60 @@ def search_command(
     Takes the criteria from a file, as uploaded in the web app. A batch searched
     before is cleared out first, which needs --yes.
     """
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        search_batch(
+        batch = search_batch(
             container.get(BatchService),
             container.get(MetadataImportService),
             uid,
             file,
             content_type,
             yes,
-            json,
         )
+        _finish(container, batch, waiting, json)
 
 
 @app.command("pre-process")
-def pre_process_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+def pre_process_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Pre-process the images of a searched batch.
 
-    What is not selected is removed from the batch first.
+    What is not selected is removed from the batch first. With --wait, an image
+    that fails makes the command fail.
     """
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        pre_process_batch(
-            container.get(BatchService), container.get(ImagePipelineService), uid, json
+        batch = pre_process_batch(
+            container.get(BatchService), container.get(ImagePipelineService), uid
         )
+        _finish(container, batch, waiting, json)
 
 
 @app.command("process")
-def process_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+def process_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Process the images of a pre-processed batch.
 
     Post-processes them, as Process in the web app does. What is not selected is
-    removed from the batch first.
+    removed from the batch first. With --wait, an image that fails makes the
+    command fail.
     """
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        process_batch(
-            container.get(BatchService), container.get(ImagePipelineService), uid, json
+        batch = process_batch(
+            container.get(BatchService), container.get(ImagePipelineService), uid
         )
+        _finish(container, batch, waiting, json)
 
 
 @app.command("lock")
@@ -616,33 +733,56 @@ def reopen_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
 
 
 @app.command("store")
-def store_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+def store_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Store the images of a locked batch into a bundle of its own.
 
     Only where the application allows a batch to be exported on its own. After
     this the batch cannot be reopened.
     """
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        store_batch(
-            container.get(BatchService), container.get(MetadataExportService), uid, json
+        batch = store_batch(
+            container.get(BatchService), container.get(MetadataExportService), uid
         )
+        _finish(container, batch, waiting, json)
 
 
 @app.command("export")
-def export_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+def export_command(
+    uid: UUID,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Export the metadata of a batch stored on its own into its bundle."""
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        export_batch(
-            container.get(BatchService), container.get(MetadataExportService), uid, json
+        batch = export_batch(
+            container.get(BatchService), container.get(MetadataExportService), uid
         )
+        _finish(container, batch, waiting, json)
 
 
 @app.command("delete")
 def delete_command(
-    uid: UUID, yes: Yes = False, db_uri: DbUri = "", json: Json = False
+    uid: UUID,
+    yes: Yes = False,
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
     """Delete a batch and what it holds. Needs --yes."""
+    waiting = waiter(wait, timeout)
     with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        delete_batch(
-            container.get(BatchService), container.get(DeletionService), uid, yes, json
+        batch = delete_batch(
+            container.get(BatchService), container.get(DeletionService), uid, yes
         )
+        _finish(container, batch, waiting, json)

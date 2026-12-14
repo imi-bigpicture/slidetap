@@ -18,7 +18,9 @@ A command exits with 0 when it did what it was asked, 1 when it failed or a
 check found something wrong, 2 when it was called wrong (click's usage error),
 and 3 when it was refused: what it was asked to change is in a state that does
 not allow it, which SlideTap says by raising
-:class:`~slidetap.model.NotAllowedActionError`.
+:class:`~slidetap.model.NotAllowedActionError`. A command waiting for work it
+queued exits with 4 when its timeout passes first, and with 130 when the wait
+is stopped with Ctrl-C.
 """
 
 from enum import IntEnum
@@ -31,6 +33,8 @@ class ExitCode(IntEnum):
     FAILED = 1
     USAGE = 2
     REFUSED = 3
+    TIMED_OUT = 4
+    INTERRUPTED = 130
 
 
 class CliError(Exception):
