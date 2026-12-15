@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `slidetap mappers stale` lists the stored mapping items whose expressions the application's mappers no longer give, from `MapperService.get_stale_mapping_items()`. Nothing is removed, as a mapping made by hand for one of these mappers is listed too.
 - `Scheduler.remapping_is_queued()` and `remapping_failed()` tell whether a remap of a batch is waiting or running, and whether the latest one failed.
 - `OrchestrationProvider` gives the scheduler and the orchestration services to a container without `WebAppProvider`.
+- `slidetap task pause <queue>` pauses a queue until `task resume <queue>`, or for `--for` (such as `2h`) or `--until` (such as `18:00`): its workers take no new jobs and let those they run finish, and the jobs waiting stay as they are. `task pauses` lists the pauses, with who paused and why. The pauses are kept in the new `queue_pause` table, through `QueuePauseService`, and a pause with an end is over once it has passed by the database's clock.
+- `slidetap task prioritize --queue/--task/--project/--batch` with `--raise`, `--lower`, `--to N` or `--reset` changes the priority of the jobs waiting, such as to have one batch done before another. Without `--apply` it counts what would change. The jobs keep their place, attempts and locks, and jobs queued later have the priority of their task. `TaskControlService` does both, and `JobScopeService` finds the project and batch of a job.
 - `task.queue_concurrency` in `config.yaml` sets how many jobs of each queue a worker process runs in parallel, and `task.pause_poll_interval` how often, in seconds, it looks for queues paused or resumed (10 by default).
 
 ### Changed
