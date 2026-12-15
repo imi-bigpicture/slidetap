@@ -190,9 +190,10 @@ from your_task_app_factory import make_task_app
 task_app = make_task_app()
 ```
 
-Workers are run via the `slidetap-task-worker` console script, which reads
-`concurrency` and `stalled_worker_timeout` from `config.yaml` under the
-`task:` section and uses `SLIDETAP_TASK_APP` to locate the App
+Workers are run via the `slidetap-task-worker` console script, which runs a
+worker for each queue, reads `concurrency`, `queue_concurrency`,
+`stalled_worker_timeout` and `pause_poll_interval` from `config.yaml` under the
+`task:` section (see [Tasks](../docs/tasks.md)) and uses `SLIDETAP_TASK_APP` to locate the App
 module:
 
 ```console

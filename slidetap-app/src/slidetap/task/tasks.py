@@ -15,9 +15,10 @@
 """Background task definitions.
 
 Each ``@dishka_task`` declaration registers a Procrastinate task and
-its Dishka-resolved dependencies. Tasks are routed across three queues
-(``image_processing``, ``metadata_import``, ``default``) so workers can
-be sized per workload. A per-task ``priority`` controls dispatch order
+its Dishka-resolved dependencies. Tasks are routed across four queues
+(``image_processing``, ``image_storing``, ``metadata_import``,
+``default``), each with workers of its own, so that each can be sized
+and paused on its own. A per-task ``priority`` controls dispatch order
 within a queue when slots free.
 
 Image tasks (``download_and_pre_process_image``, ``post_process_image``)
@@ -107,6 +108,11 @@ class TaskQueue(StrEnum):
     """Routing labels for task definitions."""
 
     IMAGE = "image_processing"
+    """Downloading and processing images."""
+
+    STORING = "image_storing"
+    """Storing processed images to the outbox."""
+
     METADATA = "metadata_import"
     DEFAULT = "default"
 
@@ -669,7 +675,7 @@ def post_process_image(
 @dishka_task(
     slidetap_tasks,
     name="store_batch_images_to_outbox",
-    queue=TaskQueue.IMAGE,
+    queue=TaskQueue.STORING,
     priority=TaskPriority.LOW,
     inject_will_retry=True,
     retry=_TRANSIENT_RETRY,

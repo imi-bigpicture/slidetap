@@ -199,6 +199,12 @@ from slidetap.model.table import (
     ItemValidity,
     TableRequest,
 )
+from slidetap.model.task_control import (
+    JobScope,
+    JobSelector,
+    PriorityChange,
+    QueuePause,
+)
 from slidetap.model.task_job import (
     TaskCounts,
     TaskJob,
@@ -374,6 +380,10 @@ __all__ = [
     "StringAttribute",
     "StringAttributeSchema",
     "TableRequest",
+    "JobScope",
+    "JobSelector",
+    "PriorityChange",
+    "QueuePause",
     "TaskCounts",
     "TaskJob",
     "TaskJobStatus",

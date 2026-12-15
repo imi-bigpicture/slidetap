@@ -17,7 +17,8 @@ task queue.
 
 They put the services of :mod:`slidetap.services` together with the
 :class:`~slidetap.task.Scheduler`: searching a batch, processing and storing
-its images, exporting, deleting, remapping, migrating. The web app and the
+its images, exporting, deleting, remapping, migrating, and pausing the
+queues and changing the priority of the work waiting in them. The web app and the
 ``slidetap`` command both reach them, so that a batch is processed the same way
 whoever asks.
 
@@ -33,7 +34,9 @@ from slidetap.orchestration.metadata_export_service import MetadataExportService
 from slidetap.orchestration.metadata_import_service import MetadataImportService
 from slidetap.orchestration.remap_service import ProjectRemap, RemapService
 from slidetap.orchestration.schema_migration_service import SchemaMigrationService
+from slidetap.orchestration.task_control_service import TaskControlService
 from slidetap.orchestration.task_queue_service import TaskQueueService
+from slidetap.services import JobScopeService, QueuePauseService
 from slidetap.task.scheduler import Scheduler
 
 
@@ -53,6 +56,9 @@ def provide_orchestration(provider: Provider) -> None:
     provider.provide(MetadataExportService)
     provider.provide(ImagePipelineService)
     provider.provide(TaskQueueService)
+    provider.provide(TaskControlService)
+    provider.provide(QueuePauseService)
+    provider.provide(JobScopeService)
     provider.provide(DeletionService)
     provider.provide(RemapService)
     provider.provide(SchemaMigrationService)
@@ -76,6 +82,7 @@ __all__ = [
     "ProjectRemap",
     "RemapService",
     "SchemaMigrationService",
+    "TaskControlService",
     "TaskQueueService",
     "provide_orchestration",
 ]
