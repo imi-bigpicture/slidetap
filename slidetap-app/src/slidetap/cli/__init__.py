@@ -15,7 +15,7 @@
 """Command-line interfaces of SlideTap.
 
 The ``slidetap`` command, in :mod:`slidetap.cli.main`, holds every command
-group. :mod:`slidetap.cli.context` opens the container of the application a
-command works on, and :mod:`slidetap.cli.change` runs a command that writes as
-one transaction, rolled back unless applied.
+group. :mod:`slidetap.cli.context` gives a command the services it names from
+the container of the application it works on, and :mod:`slidetap.cli.change`
+runs a command that writes as one transaction, rolled back unless applied.
 """

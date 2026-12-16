@@ -18,13 +18,13 @@ unless told to apply it.
 A command that writes runs its work inside :func:`change`::
 
     @app.command()
-    def remap(project_uid: UUID, apply: Apply = False) -> None:
-        with ApplicationContainer.open() as container:
-            with change(container, "remap", apply) as run:
-                remapped = run.get(MapperService).remap_project(
-                    project_uid, run.session
-                )
-                print(f"{remapped} item(s) remapped.")
+    @inject
+    def remap(
+        project_uid: UUID, container: FromDishka[Container], apply: Apply = False
+    ) -> None:
+        with change(container, "remap", apply) as run:
+            remapped = run.get(MapperService).remap_project(project_uid, run.session)
+            print(f"{remapped} item(s) remapped.")
 
 Without ``--apply`` the work is done and rolled back, so that what it reports
 is what an applied run would do. With it, a snapshot of the database is taken

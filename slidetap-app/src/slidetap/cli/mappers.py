@@ -21,19 +21,20 @@ the schema migrations move, and injects the mapper sheets of the plugin, in
 that order: a mapper sheet of the root migrated to finds the mapper it names
 migrated there already, with its mapping items migrated.
 
-The container is created by ``create_container()`` in the ``container`` module
-of the application's package, which ``SLIDETAP_TASK_APP`` names as it does for
-``slidetap-task-worker``. The database is given by ``--db-uri`` or, if that is
-omitted, by the ``SLIDETAP_DBURI`` environment variable, which is where the
-container reads it from.
+The container is created by ``create_container()`` in the ``cli_container``
+module of the application's package, or else in its ``container`` module, the
+package ``SLIDETAP_TASK_APP`` names as it does for ``slidetap-task-worker``.
+The database is given by ``--db-uri`` or, if that is omitted, by the
+``SLIDETAP_DBURI`` environment variable, which is where the container reads it
+from.
 """
 
 import logging
 
 import typer
-from dishka import Container
+from dishka import FromDishka
 
-from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.context import inject
 from slidetap.cli.output import Json, print_json, print_table
 from slidetap.migrations.cli import DbUri
 from slidetap.services import MapperMigrationService, MapperService
@@ -64,22 +65,6 @@ class MapperSetUp:
         self._mapper_service = mapper_service
         self._mapper_migration_service = mapper_migration_service
 
-    @classmethod
-    def from_container(cls, container: Container) -> "MapperSetUp":
-        """Create the set-up with the services of a container.
-
-        Parameters
-        ----------
-        container: Container
-            The container of the application.
-
-        Returns
-        -------
-        MapperSetUp
-            The set-up.
-        """
-        return cls(container.get(MapperService), container.get(MapperMigrationService))
-
     def run(self) -> None:
         """Give the stored mappers their family, migrate the mappers the schema
         migrations move, and inject the mapper sheets of the plugin.
@@ -100,7 +85,12 @@ def main() -> None:
 
 
 @app.command()
-def set_up(db_uri: DbUri = "") -> None:
+@inject
+def set_up(
+    mapper_service: FromDishka[MapperService],
+    mapper_migration_service: FromDishka[MapperMigrationService],
+    db_uri: DbUri = "",
+) -> None:
     """Set up the stored mappers of the application named by SLIDETAP_TASK_APP.
 
     Give the stored mappers their family, migrate the mappers the schema
@@ -111,14 +101,22 @@ def set_up(db_uri: DbUri = "") -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(levelname)-5.5s [%(name)s] %(message)s"
     )
-    with ApplicationContainer.open(db_uri) as container:
-        MapperSetUp.from_container(container).run()
+    MapperSetUp(mapper_service, mapper_migration_service).run()
     print("Mappers set up.")
 
 
-def list_stale_mapping_items(mapper_service: MapperService, json: bool) -> None:
-    """Print the stored mapping items of the application's mappers that the
-    mapper set-up no longer gives."""
+@app.command("stale")
+@inject
+def stale_command(
+    mapper_service: FromDishka[MapperService], db_uri: DbUri = "", json: Json = False
+) -> None:
+    """List the stored mapping items the mapper set-up no longer gives.
+
+    Setting up the mappers keeps a mapping item whose expression the
+    application's mappers no longer give, beside what replaced it. Nothing is
+    removed: a mapping made by hand for one of these mappers is listed too, as
+    nothing stored tells it apart.
+    """
     stale = mapper_service.get_stale_mapping_items()
     if json:
         print_json(
@@ -143,16 +141,3 @@ def list_stale_mapping_items(mapper_service: MapperService, json: bool) -> None:
             "Nothing is removed. A mapping made by hand for one of these mappers "
             "is listed too, as nothing stored tells it apart."
         )
-
-
-@app.command("stale")
-def stale_command(db_uri: DbUri = "", json: Json = False) -> None:
-    """List the stored mapping items the mapper set-up no longer gives.
-
-    Setting up the mappers keeps a mapping item whose expression the
-    application's mappers no longer give, beside what replaced it. Nothing is
-    removed: a mapping made by hand for one of these mappers is listed too, as
-    nothing stored tells it apart.
-    """
-    with ApplicationContainer.open(db_uri) as container:
-        list_stale_mapping_items(container.get(MapperService), json)

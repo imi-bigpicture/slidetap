@@ -19,26 +19,25 @@ A migration, under ``slidetap project migration``, is planned in the
 background, its attribute issues resolved, and then submitted, which completes
 it in the background; or reverted at any point before it is completed.
 
-Those that change a project open the task queue, so the application's
-``create_container()`` must take further providers.
+Those that change a project need the task queue, which the application's
+``cli_container`` gives.
 """
 
 from typing import Annotated
 from uuid import UUID
 
 import typer
-from dishka import Container
+from dishka import FromDishka
 
 from slidetap.cli.batch import (
     BATCH_HEADERS,
-    WAITED_BATCH_STATUSES,
     batch_rows,
     describe_failed_images,
     failed_images,
     finish_remap,
 )
 from slidetap.cli.change import Yes, confirm
-from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.context import inject
 from slidetap.cli.errors import CliError, ExitCode
 from slidetap.cli.output import (
     Json,
@@ -57,21 +56,19 @@ from slidetap.model import (
     ProjectMigration,
     ProjectStatus,
 )
+from slidetap.model.batch_status import BUSY_BATCH_STATUSES
 from slidetap.orchestration import (
     DeletionService,
     ImagePipelineService,
     MetadataExportService,
     MetadataImportService,
-    ProjectRemap,
     RemapService,
     SchemaMigrationService,
 )
 from slidetap.services import (
     BatchService,
-    ItemService,
     MigrationService,
     ProjectService,
-    SchemaService,
 )
 
 app = typer.Typer(
@@ -81,46 +78,6 @@ app = typer.Typer(
     ),
     no_args_is_help=True,
 )
-
-
-def list_projects(project_service: ProjectService, json: bool) -> None:
-    """Print every project."""
-    projects = sorted(project_service.get_all(), key=lambda project: project.created)
-    if json:
-        print_json(projects)
-        return
-    print_table(
-        ("uid", "name", "status", "created"),
-        [
-            (project.uid, project.name, project.status, project.created)
-            for project in projects
-        ],
-    )
-
-
-def show_project(
-    project_service: ProjectService,
-    batch_service: BatchService,
-    uid: UUID,
-    json: bool,
-) -> None:
-    """Print a project and its batches.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid.
-    """
-    project = require_project(project_service, uid)
-    batches = sorted(
-        batch_service.get_all(project_uid=uid), key=lambda batch: batch.created
-    )
-    if json:
-        print_json({"project": project, "batches": batches})
-        return
-    print_record(project_fields(project))
-    print_heading("Batches")
-    print_table(BATCH_HEADERS, batch_rows(batches))
 
 
 def project_fields(project: Project) -> list[tuple[str, object]]:
@@ -177,8 +134,6 @@ those of its batches."""
 def finish_project(
     project_service: ProjectService,
     batch_service: BatchService,
-    item_service: ItemService,
-    schema_service: SchemaService,
     project: Project,
     waiting: Waiter | None,
     json: bool,
@@ -206,7 +161,7 @@ def finish_project(
         if latest is None:
             return False
         return latest.status in WAITED_PROJECT_STATUSES or any(
-            batch.status in WAITED_BATCH_STATUSES
+            batch.status in BUSY_BATCH_STATUSES
             for batch in batch_service.get_all(project_uid=project.uid)
         )
 
@@ -228,161 +183,72 @@ def finish_project(
         )
     failed: dict[str, int] = {}
     for batch in batches:
-        for name, count in failed_images(
-            project_service, item_service, schema_service, batch
-        ).items():
+        for name, count in failed_images(batch_service, batch).items():
             failed[name] = failed.get(name, 0) + count
     if failed:
         raise CliError(f"Project {latest.name}: {describe_failed_images(failed)}.")
 
 
-def create_project(
-    metadata_import_service: MetadataImportService, name: str, json: bool
+@app.command("list")
+@inject
+def list_command(
+    project_service: FromDishka[ProjectService], db_uri: DbUri = "", json: Json = False
 ) -> None:
-    """Create a project, with its dataset and default batch, and print it."""
-    print_project(metadata_import_service.create_project(name), json)
-
-
-def complete_project(
-    project_service: ProjectService,
-    image_pipeline_service: ImagePipelineService,
-    uid: UUID,
-) -> Project:
-    """Queue storing the images of every curated batch of a project to the
-    outbox.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid.
-    """
-    require_project(project_service, uid)
-    return image_pipeline_service.complete_project(uid)
-
-
-def export_project(
-    project_service: ProjectService,
-    metadata_export_service: MetadataExportService,
-    uid: UUID,
-) -> Project:
-    """Queue the export of the metadata of a project whose images are all in
-    the outbox.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid.
-    """
-    require_project(project_service, uid)
-    return metadata_export_service.export_project(uid)
-
-
-def delete_project(
-    project_service: ProjectService,
-    deletion_service: DeletionService,
-    uid: UUID,
-    yes: bool,
-) -> Project:
-    """Mark a project as deleting and queue its deletion.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, or ``yes`` is not given.
-    """
-    project = require_project(project_service, uid)
-    confirm(
-        yes, f"Deleting project {project.name} removes it, its batches and its items."
-    )
-    return deletion_service.delete_project(uid)
-
-
-def remap_project(
-    project_service: ProjectService,
-    remap_service: RemapService,
-    uid: UUID,
-    json: bool,
-) -> ProjectRemap:
-    """Queue applying the mappers of a project again to each of its batches
-    that can be remapped, and print which were queued and which skipped.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid.
-    """
-    require_project(project_service, uid)
-    remap = remap_service.remap_project(uid)
+    """List every project, oldest first."""
+    projects = sorted(project_service.get_all(), key=lambda project: project.created)
     if json:
-        print_json({"queued": remap.queued, "skipped": remap.skipped})
-        return remap
+        print_json(projects)
+        return
     print_table(
-        ("uid", "name", "status", "remap"),
+        ("uid", "name", "status", "created"),
         [
-            *(
-                (batch.uid, batch.name, batch.status, "queued")
-                for batch in remap.queued
-            ),
-            *(
-                (batch.uid, batch.name, batch.status, "skipped")
-                for batch in remap.skipped
-            ),
+            (project.uid, project.name, project.status, project.created)
+            for project in projects
         ],
     )
-    if remap.skipped:
-        typer.echo(
-            "A batch is only remapped while searched, pre-processed or processed; "
-            "those skipped are left as they are."
-        )
-    return remap
-
-
-def _finish(
-    container: Container, project: Project, waiting: Waiter | None, json: bool
-) -> None:
-    """Print a project a command queued work for, as :func:`finish_project`
-    does."""
-    finish_project(
-        container.get(ProjectService),
-        container.get(BatchService),
-        container.get(ItemService),
-        container.get(SchemaService),
-        project,
-        waiting,
-        json,
-    )
-
-
-@app.command("list")
-def list_command(db_uri: DbUri = "", json: Json = False) -> None:
-    """List every project, oldest first."""
-    with ApplicationContainer.open(db_uri) as container:
-        list_projects(container.get(ProjectService), json)
 
 
 @app.command("show")
-def show_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+@inject
+def show_command(
+    uid: UUID,
+    project_service: FromDishka[ProjectService],
+    batch_service: FromDishka[BatchService],
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Show a project and its batches."""
-    with ApplicationContainer.open(db_uri) as container:
-        show_project(
-            container.get(ProjectService), container.get(BatchService), uid, json
-        )
+    project = require_project(project_service, uid)
+    batches = sorted(
+        batch_service.get_all(project_uid=uid), key=lambda batch: batch.created
+    )
+    if json:
+        print_json({"project": project, "batches": batches})
+        return
+    print_record(project_fields(project))
+    print_heading("Batches")
+    print_table(BATCH_HEADERS, batch_rows(batches))
 
 
 @app.command("create")
+@inject
 def create_command(
     name: Annotated[str, typer.Argument(help="The name of the project.")],
+    metadata_import_service: FromDishka[MetadataImportService],
     db_uri: DbUri = "",
     json: Json = False,
 ) -> None:
     """Create a project, with its dataset and a default batch."""
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        create_project(container.get(MetadataImportService), name, json)
+    print_project(metadata_import_service.create_project(name), json)
 
 
 @app.command("complete")
+@inject
 def complete_command(
     uid: UUID,
+    project_service: FromDishka[ProjectService],
+    batch_service: FromDishka[BatchService],
+    image_pipeline_service: FromDishka[ImagePipelineService],
     wait: WaitOption = False,
     timeout: TimeoutOption = None,
     db_uri: DbUri = "",
@@ -394,16 +260,18 @@ def complete_command(
     image that fails makes the command fail.
     """
     waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        project = complete_project(
-            container.get(ProjectService), container.get(ImagePipelineService), uid
-        )
-        _finish(container, project, waiting, json)
+    require_project(project_service, uid)
+    project = image_pipeline_service.complete_project(uid)
+    finish_project(project_service, batch_service, project, waiting, json)
 
 
 @app.command("export")
+@inject
 def export_command(
     uid: UUID,
+    project_service: FromDishka[ProjectService],
+    batch_service: FromDishka[BatchService],
+    metadata_export_service: FromDishka[MetadataExportService],
     wait: WaitOption = False,
     timeout: TimeoutOption = None,
     db_uri: DbUri = "",
@@ -411,16 +279,18 @@ def export_command(
 ) -> None:
     """Export the metadata of a project whose images are all in the outbox."""
     waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        project = export_project(
-            container.get(ProjectService), container.get(MetadataExportService), uid
-        )
-        _finish(container, project, waiting, json)
+    require_project(project_service, uid)
+    project = metadata_export_service.export_project(uid)
+    finish_project(project_service, batch_service, project, waiting, json)
 
 
 @app.command("delete")
+@inject
 def delete_command(
     uid: UUID,
+    project_service: FromDishka[ProjectService],
+    batch_service: FromDishka[BatchService],
+    deletion_service: FromDishka[DeletionService],
     yes: Yes = False,
     wait: WaitOption = False,
     timeout: TimeoutOption = None,
@@ -429,16 +299,20 @@ def delete_command(
 ) -> None:
     """Delete a project, its batches and its items. Needs --yes."""
     waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        project = delete_project(
-            container.get(ProjectService), container.get(DeletionService), uid, yes
-        )
-        _finish(container, project, waiting, json)
+    project = require_project(project_service, uid)
+    confirm(
+        yes, f"Deleting project {project.name} removes it, its batches and its items."
+    )
+    deleting = deletion_service.delete_project(uid)
+    finish_project(project_service, batch_service, deleting, waiting, json)
 
 
 @app.command("remap")
+@inject
 def remap_command(
     uid: UUID,
+    project_service: FromDishka[ProjectService],
+    remap_service: FromDishka[RemapService],
     wait: WaitOption = False,
     timeout: TimeoutOption = None,
     db_uri: DbUri = "",
@@ -453,14 +327,32 @@ def remap_command(
     that fails makes the command fail.
     """
     waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        project_service = container.get(ProjectService)
-        remap_service = container.get(RemapService)
-        remap = remap_project(project_service, remap_service, uid, json)
-        name = require_project(project_service, uid).name
-        finish_remap(
-            remap_service, remap.queued, waiting, f"the remap of project {name}"
+    project = require_project(project_service, uid)
+    remap = remap_service.remap_project(uid)
+    if json:
+        print_json({"queued": remap.queued, "skipped": remap.skipped})
+    else:
+        print_table(
+            ("uid", "name", "status", "remap"),
+            [
+                *(
+                    (batch.uid, batch.name, batch.status, "queued")
+                    for batch in remap.queued
+                ),
+                *(
+                    (batch.uid, batch.name, batch.status, "skipped")
+                    for batch in remap.skipped
+                ),
+            ],
         )
+        if remap.skipped:
+            typer.echo(
+                "A batch is only remapped while searched, pre-processed or "
+                "processed; those skipped are left as they are."
+            )
+    finish_remap(
+        remap_service, remap.queued, waiting, f"the remap of project {project.name}"
+    )
 
 
 migration_app = typer.Typer(
@@ -586,98 +478,117 @@ def wait_for_migration(
     return latest
 
 
-def start_migration(
-    project_service: ProjectService,
-    migration_service: MigrationService,
-    schema_migration_service: SchemaMigrationService,
-    uid: UUID,
-    waiting: Waiter | None,
-    json: bool,
-) -> None:
-    """Start the migration of a project, and print it, once planned if waited
-    for.
+IssueArgument = Annotated[
+    UUID, typer.Argument(help="The attribute issue, as show lists it.")
+]
+EmptyOption = Annotated[
+    bool,
+    typer.Option(
+        "--empty",
+        help="Leave the attribute empty, or accept it as dropped.",
+    ),
+]
 
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, or planning failed, or the wait
-        timed out or was stopped.
+
+@migration_app.command("start")
+@inject
+def migration_start_command(
+    uid: UUID,
+    project_service: FromDishka[ProjectService],
+    migration_service: FromDishka[MigrationService],
+    schema_migration_service: FromDishka[SchemaMigrationService],
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
+    """Start migrating a project to the root schema of new projects.
+
+    The migration is planned in the background, and nothing of the project can
+    be changed until it is submitted and completed, or reverted. Refused where
+    the web app refuses it, such as for a project with a curated or stored
+    batch. With --wait, waits until it is planned.
     """
+    waiting = waiter(wait, timeout)
     project = require_project(project_service, uid)
     migration = schema_migration_service.start(uid)
-    if waiting is not None:
-        planned = wait_for_migration(
-            migration_service,
-            uid,
-            MigrationStatus.PLANNING,
-            waiting,
-            f"planning the migration of project {project.name}",
-        )
-        if planned is None:
-            raise CliError(f"The migration of project {project.name} was reverted.")
-        finish_migration(planned, json)
+    if waiting is None:
+        print_migration(migration, json)
         return
-    print_migration(migration, json)
+    planned = wait_for_migration(
+        migration_service,
+        uid,
+        MigrationStatus.PLANNING,
+        waiting,
+        f"planning the migration of project {project.name}",
+    )
+    if planned is None:
+        raise CliError(f"The migration of project {project.name} was reverted.")
+    finish_migration(planned, json)
 
 
-def show_migration(
-    project_service: ProjectService,
-    migration_service: MigrationService,
+@migration_app.command("show")
+@inject
+def migration_show_command(
     uid: UUID,
-    json: bool,
+    project_service: FromDishka[ProjectService],
+    migration_service: FromDishka[MigrationService],
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
-    """Print the migration of a project and its attribute issues.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, or it has no migration.
-    """
+    """Show the migration of a project and its attribute issues."""
     require_project(project_service, uid)
     print_migration(require_migration(migration_service, uid), json)
 
 
-def leave_issue_empty(
-    project_service: ProjectService,
-    migration_service: MigrationService,
+@migration_app.command("resolve")
+@inject
+def migration_resolve_command(
     uid: UUID,
-    issue_uid: UUID,
-    json: bool,
+    issue: IssueArgument,
+    project_service: FromDishka[ProjectService],
+    migration_service: FromDishka[MigrationService],
+    empty: EmptyOption = False,
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
-    """Resolve an attribute issue by leaving the attribute empty, or accepting
-    it as dropped, and print the issue.
+    """Resolve an attribute issue of a migration by leaving it empty.
 
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, or it has no migration.
+    Takes --empty, which leaves the attribute empty or accepts it as dropped. An
+    issue is resolved with a value in the web app.
     """
+    if not empty:
+        raise CliError(
+            "Give --empty: an issue is resolved with a value in the web app.",
+            ExitCode.USAGE,
+        )
     require_project(project_service, uid)
     require_migration(migration_service, uid)
-    issue = migration_service.resolve(uid, issue_uid, None)
+    resolved = migration_service.resolve(uid, issue, None)
     if json:
-        print_json(issue)
+        print_json(resolved)
     else:
-        typer.echo(f"Attribute issue {issue.uid} resolved, left empty.")
+        typer.echo(f"Attribute issue {resolved.uid} resolved, left empty.")
 
 
-def submit_migration(
-    project_service: ProjectService,
-    migration_service: MigrationService,
-    schema_migration_service: SchemaMigrationService,
+@migration_app.command("submit")
+@inject
+def migration_submit_command(
     uid: UUID,
-    waiting: Waiter | None,
-    json: bool,
+    project_service: FromDishka[ProjectService],
+    migration_service: FromDishka[MigrationService],
+    schema_migration_service: FromDishka[SchemaMigrationService],
+    wait: WaitOption = False,
+    timeout: TimeoutOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
-    """Submit the migration of a project, and print it, or the migrated
-    project once completed if waited for.
+    """Complete a migration whose attribute issues are all resolved.
 
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, it has no migration, completing it
-        failed, or the wait timed out or was stopped.
+    The migration is completed in the background. With --wait, waits until it
+    is, and prints the migrated project.
     """
+    waiting = waiter(wait, timeout)
     project = require_project(project_service, uid)
     require_migration(migration_service, uid)
     migration = schema_migration_service.submit(uid)
@@ -697,133 +608,20 @@ def submit_migration(
     print_project(require_project(project_service, uid), json)
 
 
-def revert_migration(
-    project_service: ProjectService,
-    migration_service: MigrationService,
-    uid: UUID,
-    json: bool,
-) -> None:
-    """Revert the migration of a project, and print the project.
-
-    Raises
-    ------
-    CliError
-        If there is no project with the uid, or it has no migration.
-    """
-    require_project(project_service, uid)
-    require_migration(migration_service, uid)
-    print_project(migration_service.revert(uid), json)
-
-
-IssueArgument = Annotated[
-    UUID, typer.Argument(help="The attribute issue, as show lists it.")
-]
-EmptyOption = Annotated[
-    bool,
-    typer.Option(
-        "--empty",
-        help="Leave the attribute empty, or accept it as dropped.",
-    ),
-]
-
-
-@migration_app.command("start")
-def migration_start_command(
-    uid: UUID,
-    wait: WaitOption = False,
-    timeout: TimeoutOption = None,
-    db_uri: DbUri = "",
-    json: Json = False,
-) -> None:
-    """Start migrating a project to the root schema of new projects.
-
-    The migration is planned in the background, and nothing of the project can
-    be changed until it is submitted and completed, or reverted. Refused where
-    the web app refuses it, such as for a project with a curated or stored
-    batch. With --wait, waits until it is planned.
-    """
-    waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        start_migration(
-            container.get(ProjectService),
-            container.get(MigrationService),
-            container.get(SchemaMigrationService),
-            uid,
-            waiting,
-            json,
-        )
-
-
-@migration_app.command("show")
-def migration_show_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
-    """Show the migration of a project and its attribute issues."""
-    with ApplicationContainer.open(db_uri) as container:
-        show_migration(
-            container.get(ProjectService), container.get(MigrationService), uid, json
-        )
-
-
-@migration_app.command("resolve")
-def migration_resolve_command(
-    uid: UUID,
-    issue: IssueArgument,
-    empty: EmptyOption = False,
-    db_uri: DbUri = "",
-    json: Json = False,
-) -> None:
-    """Resolve an attribute issue of a migration by leaving it empty.
-
-    Takes --empty, which leaves the attribute empty or accepts it as dropped. An
-    issue is resolved with a value in the web app.
-    """
-    if not empty:
-        raise CliError(
-            "Give --empty: an issue is resolved with a value in the web app.",
-            ExitCode.USAGE,
-        )
-    with ApplicationContainer.open(db_uri) as container:
-        leave_issue_empty(
-            container.get(ProjectService),
-            container.get(MigrationService),
-            uid,
-            issue,
-            json,
-        )
-
-
-@migration_app.command("submit")
-def migration_submit_command(
-    uid: UUID,
-    wait: WaitOption = False,
-    timeout: TimeoutOption = None,
-    db_uri: DbUri = "",
-    json: Json = False,
-) -> None:
-    """Complete a migration whose attribute issues are all resolved.
-
-    The migration is completed in the background. With --wait, waits until it
-    is, and prints the migrated project.
-    """
-    waiting = waiter(wait, timeout)
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        submit_migration(
-            container.get(ProjectService),
-            container.get(MigrationService),
-            container.get(SchemaMigrationService),
-            uid,
-            waiting,
-            json,
-        )
-
-
 @migration_app.command("revert")
-def migration_revert_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
+@inject
+def migration_revert_command(
+    uid: UUID,
+    project_service: FromDishka[ProjectService],
+    migration_service: FromDishka[MigrationService],
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Revert the migration of a project, leaving the project as it was.
 
     Also for a migration that failed. Nothing of the project is changed until a
     migration is completed.
     """
-    with ApplicationContainer.open(db_uri) as container:
-        revert_migration(
-            container.get(ProjectService), container.get(MigrationService), uid, json
-        )
+    require_project(project_service, uid)
+    require_migration(migration_service, uid)
+    print_project(migration_service.revert(uid), json)

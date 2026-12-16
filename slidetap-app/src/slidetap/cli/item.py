@@ -17,8 +17,9 @@
 from uuid import UUID
 
 import typer
+from dishka import FromDishka
 
-from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.context import inject
 from slidetap.cli.errors import CliError
 from slidetap.cli.output import (
     Json,
@@ -71,16 +72,16 @@ def item_fields(item: AnyItem, schema_name: str) -> list[tuple[str, object]]:
     return fields
 
 
-def show_item(
-    item_service: ItemService, schema_service: SchemaService, uid: UUID, json: bool
+@app.command("show")
+@inject
+def show_command(
+    uid: UUID,
+    item_service: FromDishka[ItemService],
+    schema_service: FromDishka[SchemaService],
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
-    """Print an item and its attributes.
-
-    Raises
-    ------
-    CliError
-        If there is no item with the uid.
-    """
+    """Show an item and its attributes."""
     item = item_service.get_optional(uid)
     if item is None:
         raise CliError(f"No item {uid}.")
@@ -98,10 +99,3 @@ def show_item(
             for tag, attribute in sorted(item.attributes.items())
         ],
     )
-
-
-@app.command("show")
-def show_command(uid: UUID, db_uri: DbUri = "", json: Json = False) -> None:
-    """Show an item and its attributes."""
-    with ApplicationContainer.open(db_uri) as container:
-        show_item(container.get(ItemService), container.get(SchemaService), uid, json)

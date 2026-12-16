@@ -18,15 +18,11 @@ has no queue."""
 
 import datetime
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 from uuid import UUID, uuid4
 
 import pytest
 from decoy import Decoy, matchers
-from dishka import Container
 
-from slidetap.cli.context import ApplicationContainer
 from slidetap.cli.errors import ExitCode
 from slidetap.cli.main import main
 from slidetap.model import (
@@ -51,6 +47,7 @@ from slidetap.services import (
     MigrationService,
     ProjectService,
 )
+from tests.cli.container import serve
 
 pytestmark = pytest.mark.unittest
 
@@ -92,8 +89,7 @@ def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def opened_with_queue(
-    decoy: Decoy,
+def opened(
     batch_service: BatchService,
     project_service: ProjectService,
     remap_service: RemapService,
@@ -101,10 +97,9 @@ def opened_with_queue(
     schema_migration_service: SchemaMigrationService,
     mapper_service: MapperService,
     monkeypatch: pytest.MonkeyPatch,
-) -> list[bool]:
-    """The application's container, a decoy giving the services. Records
-    whether each command opened it with the queue."""
-    container = decoy.mock(cls=Container)
+) -> list[str]:
+    """Give the commands the services. Gives the database each command
+    opened."""
     services = {
         BatchService: batch_service,
         ProjectService: project_service,
@@ -113,19 +108,7 @@ def opened_with_queue(
         SchemaMigrationService: schema_migration_service,
         MapperService: mapper_service,
     }
-    for service_type, service in services.items():
-        decoy.when(container.get(service_type)).then_return(service)
-    opened: list[bool] = []
-
-    @contextmanager
-    def open_container(
-        db_uri: str = "", with_queue: bool = False
-    ) -> Iterator[Container]:
-        opened.append(with_queue)
-        yield container
-
-    monkeypatch.setattr(ApplicationContainer, "open", open_container)
-    return opened
+    return serve(monkeypatch, services)
 
 
 @pytest.fixture
@@ -187,7 +170,7 @@ class TestBatchRemap:
         decoy: Decoy,
         remap_service: RemapService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -199,14 +182,14 @@ class TestBatchRemap:
         # Assert
         assert exit_code == ExitCode.OK
         assert out == "Remap of batch batch name queued.\n"
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_a_refused_remap_is_refused(
         self,
         decoy: Decoy,
         remap_service: RemapService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -229,7 +212,7 @@ class TestBatchRemap:
         decoy: Decoy,
         remap_service: RemapService,
         batch_service: BatchService,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -249,7 +232,7 @@ class TestBatchRemap:
         decoy: Decoy,
         remap_service: RemapService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -273,7 +256,7 @@ class TestBatchRemap:
         decoy: Decoy,
         remap_service: RemapService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -302,7 +285,7 @@ class TestProjectRemap:
         decoy: Decoy,
         remap_service: RemapService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -324,14 +307,14 @@ class TestProjectRemap:
         printed = json.loads(out)
         assert [batch["name"] for batch in printed["queued"]] == ["searched"]
         assert [batch["name"] for batch in printed["skipped"]] == ["locked"]
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_says_that_skipped_batches_are_left_as_they_are(
         self,
         decoy: Decoy,
         remap_service: RemapService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -353,7 +336,7 @@ class TestProjectRemap:
         decoy: Decoy,
         remap_service: RemapService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -387,7 +370,7 @@ class TestMigration:
         schema_migration_service: SchemaMigrationService,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -414,14 +397,14 @@ class TestMigration:
         assert exit_code == ExitCode.OK
         assert json.loads(out)["status"] == MigrationStatus.CURATING.value
         assert err == "Waiting for planning the migration of project project name...\n"
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_start_is_refused_as_the_web_app_refuses_it(
         self,
         decoy: Decoy,
         schema_migration_service: SchemaMigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -444,7 +427,7 @@ class TestMigration:
         schema_migration_service: SchemaMigrationService,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -475,7 +458,7 @@ class TestMigration:
         decoy: Decoy,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -499,14 +482,14 @@ class TestMigration:
         assert exit_code == ExitCode.OK
         assert "open issues  1" in out
         assert f"{issue.uid}  case 1  Clark level dropped  no" in out
-        assert opened_with_queue == [False]
+        assert opened == [""]
 
     def test_show_of_a_failed_migration_shows_why(
         self,
         decoy: Decoy,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         """Looking at a migration that failed is no failure of the command."""
@@ -530,7 +513,7 @@ class TestMigration:
         decoy: Decoy,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -547,10 +530,10 @@ class TestMigration:
         assert exit_code == ExitCode.FAILED
         assert err == f"Error: Project {known_project.uid} has no migration.\n"
 
-    def test_resolve_needs_empty_and_never_opens_the_container(
+    def test_resolve_needs_empty(
         self,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Act
@@ -566,14 +549,13 @@ class TestMigration:
         # Assert
         assert exit_code == ExitCode.USAGE
         assert "resolved with a value in the web app" in err
-        assert opened_with_queue == []
 
     def test_resolve_leaves_the_attribute_empty(
         self,
         decoy: Decoy,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -608,7 +590,7 @@ class TestMigration:
         schema_migration_service: SchemaMigrationService,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -652,14 +634,14 @@ class TestMigration:
         )
         assert next(answers, "asked no more") == "asked no more"
         assert json.loads(out)["uid"] == str(known_project.uid)
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_revert_prints_the_project(
         self,
         decoy: Decoy,
         migration_service: MigrationService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -683,7 +665,7 @@ class TestMigration:
         # Assert
         assert exit_code == ExitCode.OK
         assert json.loads(out)["uid"] == str(known_project.uid)
-        assert opened_with_queue == [False]
+        assert opened == [""]
 
 
 class TestMappersStale:
@@ -691,7 +673,7 @@ class TestMappersStale:
         self,
         decoy: Decoy,
         mapper_service: MapperService,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -721,4 +703,4 @@ class TestMappersStale:
         assert exit_code == ExitCode.OK
         assert f"Clark level  II.{{0,1}}    II       12    {mapping.uid}" in out
         assert out.rstrip().endswith("as nothing stored tells it apart.")
-        assert opened_with_queue == [False]
+        assert opened == [""]

@@ -84,6 +84,13 @@ RUNNING_BATCH_STATUSES = frozenset(
 )
 """Statuses in which a worker is writing to the batch."""
 
+BUSY_BATCH_STATUSES = RUNNING_BATCH_STATUSES | {
+    BatchStatus.EXPORTING,
+    BatchStatus.DELETING,
+}
+"""Statuses in which work queued for the batch is not done: a worker writing to
+it, or exporting or deleting it."""
+
 REMAPPABLE_BATCH_STATUSES = frozenset(
     {
         BatchStatus.METADATA_SEARCH_COMPLETE,

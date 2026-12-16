@@ -17,18 +17,15 @@ queue of its own."""
 
 import datetime
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 
 import pytest
 from decoy import Decoy
-from dishka import Container
 
-from slidetap.cli.context import ApplicationContainer
 from slidetap.cli.errors import ExitCode
 from slidetap.cli.main import main
 from slidetap.model import TaskCounts, TaskJob, TaskJobStatus
 from slidetap.orchestration import TaskQueueService
+from tests.cli.container import serve
 
 pytestmark = pytest.mark.unittest
 
@@ -52,30 +49,18 @@ def task_queue_service(decoy: Decoy) -> TaskQueueService:
 
 
 @pytest.fixture
-def opened_with_queue(
-    decoy: Decoy, task_queue_service: TaskQueueService, monkeypatch: pytest.MonkeyPatch
-) -> list[bool]:
-    """The application's container, a decoy giving the queue service. Records
-    whether each command opened it with the queue."""
-    container = decoy.mock(cls=Container)
-    decoy.when(container.get(TaskQueueService)).then_return(task_queue_service)
-    opened: list[bool] = []
-
-    @contextmanager
-    def open_container(
-        db_uri: str = "", with_queue: bool = False
-    ) -> Iterator[Container]:
-        opened.append(with_queue)
-        yield container
-
-    monkeypatch.setattr(ApplicationContainer, "open", open_container)
-    return opened
+def opened(
+    task_queue_service: TaskQueueService, monkeypatch: pytest.MonkeyPatch
+) -> list[str]:
+    """Give the commands the queue service. Gives the database each command
+    opened."""
+    return serve(monkeypatch, {TaskQueueService: task_queue_service})
 
 
 def test_summary_counts_queues_and_tasks(
     decoy: Decoy,
     task_queue_service: TaskQueueService,
-    opened_with_queue: list[bool],
+    opened: list[str],
     capsys: pytest.CaptureFixture[str],
 ):
     # Arrange
@@ -91,7 +76,7 @@ def test_summary_counts_queues_and_tasks(
 
     # Assert
     assert exit_code == ExitCode.OK
-    assert opened_with_queue == [True]
+    assert opened == [""]
     assert capsys.readouterr().out.splitlines() == [
         "Queues:",
         "name              todo  doing  failed  succeeded  cancelled  aborted",
@@ -108,7 +93,7 @@ def test_summary_counts_queues_and_tasks(
 def test_list_passes_the_filters_and_gives_json(
     decoy: Decoy,
     task_queue_service: TaskQueueService,
-    opened_with_queue: list[bool],
+    opened: list[str],
     capsys: pytest.CaptureFixture[str],
 ):
     # Arrange
@@ -152,7 +137,7 @@ def test_list_passes_the_filters_and_gives_json(
 
     # Assert
     assert exit_code == ExitCode.OK
-    assert opened_with_queue == [True]
+    assert opened == [""]
     listed = json.loads(capsys.readouterr().out)
     assert [(job["id"], job["taskName"], job["args"]) for job in listed] == [
         (7, "slidetap.task.tasks.store_image", {"image_uid": "abc"})
@@ -162,7 +147,7 @@ def test_list_passes_the_filters_and_gives_json(
 def test_list_shows_a_job_by_its_task_and_arguments(
     decoy: Decoy,
     task_queue_service: TaskQueueService,
-    opened_with_queue: list[bool],
+    opened: list[str],
     capsys: pytest.CaptureFixture[str],
 ):
     # Arrange
@@ -204,10 +189,10 @@ def test_list_shows_a_job_by_its_task_and_arguments(
     ]
 
 
-def test_list_refuses_a_limit_over_the_most(opened_with_queue: list[bool]):
+def test_list_refuses_a_limit_over_the_most(opened: list[str]):
     # Act
     exit_code = main(["task", "list", "--limit", "100000"])
 
     # Assert
     assert exit_code == ExitCode.USAGE
-    assert opened_with_queue == []
+    assert opened == []

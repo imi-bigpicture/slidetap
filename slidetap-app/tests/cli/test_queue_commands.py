@@ -16,23 +16,20 @@
 with the control service a decoy."""
 
 import datetime
-from collections.abc import Iterator
-from contextlib import contextmanager
 from uuid import uuid4
 
 import pytest
 from decoy import Decoy, matchers
-from dishka import Container
 from procrastinate import App as TaskApp
 from procrastinate.testing import InMemoryConnector
 
-from slidetap.cli.context import ApplicationContainer
 from slidetap.cli.errors import ExitCode
 from slidetap.cli.main import main
 from slidetap.cli.task import parse_duration, parse_until
 from slidetap.model import JobSelector, PriorityChange, QueuePause
 from slidetap.model.errors import NotFoundError
 from slidetap.orchestration import TaskControlService
+from tests.cli.container import serve
 
 pytestmark = pytest.mark.unittest
 
@@ -43,30 +40,15 @@ def control(decoy: Decoy) -> TaskControlService:
 
 
 @pytest.fixture
-def opened(
-    decoy: Decoy, control: TaskControlService, monkeypatch: pytest.MonkeyPatch
-) -> list[bool]:
-    """The application's container, giving the control service and a queue
-    with one task. Records whether each command opened it with the queue."""
+def opened(control: TaskControlService, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Give the commands the control service and a queue with one task. Gives
+    the database each command opened."""
     task_app = TaskApp(connector=InMemoryConnector())
 
     @task_app.task(name="slidetap:post_process_image")
     def post_process_image(image_uid: str) -> None: ...
 
-    container = decoy.mock(cls=Container)
-    decoy.when(container.get(TaskApp)).then_return(task_app)
-    decoy.when(container.get(TaskControlService)).then_return(control)
-    opened: list[bool] = []
-
-    @contextmanager
-    def open_container(
-        db_uri: str = "", with_queue: bool = False
-    ) -> Iterator[Container]:
-        opened.append(with_queue)
-        yield container
-
-    monkeypatch.setattr(ApplicationContainer, "open", open_container)
-    return opened
+    return serve(monkeypatch, {TaskApp: task_app, TaskControlService: control})
 
 
 def run(capsys: pytest.CaptureFixture[str], *arguments: str) -> tuple[int, str, str]:
@@ -92,7 +74,7 @@ class TestPause:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -108,13 +90,13 @@ class TestPause:
         # Assert
         assert exit_code == ExitCode.OK
         assert "Paused queue image_processing until it is resumed." in out
-        assert opened == [True]
+        assert opened == [""]
 
     def test_pause_for_a_while(
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -156,7 +138,7 @@ class TestPause:
     )
     def test_usage_errors(
         self,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         arguments: list[str],
     ):
@@ -171,7 +153,7 @@ class TestPause:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -190,7 +172,7 @@ class TestPause:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -209,7 +191,7 @@ class TestPause:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -230,7 +212,7 @@ class TestPause:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -248,7 +230,7 @@ class TestPrioritize:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -274,7 +256,7 @@ class TestPrioritize:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -308,7 +290,7 @@ class TestPrioritize:
         self,
         decoy: Decoy,
         control: TaskControlService,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -343,7 +325,7 @@ class TestPrioritize:
     )
     def test_usage_errors(
         self,
-        opened: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         arguments: list[str],
     ):

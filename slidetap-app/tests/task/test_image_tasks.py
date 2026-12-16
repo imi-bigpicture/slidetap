@@ -56,6 +56,7 @@ from slidetap.model import (
     ImageFile,
     ImageFormat,
     ImageStatus,
+    RootSchemaIndex,
 )
 from slidetap.services import (
     AttributeService,
@@ -1247,6 +1248,70 @@ class TestStoringProgress:
         assert progress.total == 5
         assert progress.stored == 2
         assert progress.failed == 1
+
+
+@pytest.mark.integration
+class TestImageCounts:
+    def test_images_are_counted_by_status_selected_or_not(
+        self,
+        decoy: Decoy,
+        stored_database_service: DatabaseService,
+        schema: ExampleSchema,
+    ):
+        # Arrange
+        schema_service = decoy.mock(cls=SchemaService)
+        decoy.when(schema_service.root_of(Anything(), Anything())).then_return(
+            RootSchemaIndex(schema, is_default=True)
+        )
+        batch_service = BatchService(
+            schema_service=schema_service,
+            validation_service=decoy.mock(cls=ValidationService),
+            database_service=stored_database_service,
+            review_service=decoy.mock(cls=ReviewService),
+            verification_service=decoy.mock(cls=VerificationService),
+            application_policy=ApplicationPolicy(),
+        )
+        stored = _add_batch(stored_database_service, schema, BatchStatus.IMAGE_STORING)
+        for index, status in enumerate(
+            [
+                ImageStatus.STORING_FAILED,
+                ImageStatus.DOWNLOADING_FAILED,
+                ImageStatus.STORING_FAILED,
+                ImageStatus.STORED,
+            ]
+        ):
+            _add_image(
+                stored_database_service,
+                schema,
+                stored,
+                status,
+                identifier=f"PL1234-20-{index}",
+            )
+        deselected = _add_image(
+            stored_database_service,
+            schema,
+            stored,
+            ImageStatus.DOWNLOADING_FAILED,
+            identifier="PL1234-20-deselected",
+        )
+        with stored_database_service.get_session() as session:
+            stored_database_service.get_image(session, deselected).selected = False
+
+        # Act
+        counts = batch_service.get_image_counts(
+            stored.batch_uid,
+            [
+                ImageStatus.STORING_FAILED,
+                ImageStatus.PRE_PROCESSING_FAILED,
+                ImageStatus.DOWNLOADING_FAILED,
+            ],
+        )
+
+        # Assert
+        assert list(counts.items()) == [
+            (ImageStatus.STORING_FAILED, 2),
+            (ImageStatus.DOWNLOADING_FAILED, 2),
+        ]
 
 
 @pytest.mark.unittest

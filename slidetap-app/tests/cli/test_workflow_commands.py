@@ -16,16 +16,13 @@
 services decoys: the steps queue work, and the test database has no queue."""
 
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 from decoy import Decoy, matchers
-from dishka import Container
 
-from slidetap.cli.context import ApplicationContainer
 from slidetap.cli.errors import ExitCode
 from slidetap.cli.main import main
 from slidetap.external_interfaces import FileParseError
@@ -41,8 +38,6 @@ from slidetap.model import (
     Project,
     ProjectNotCompletedError,
     ProjectStatus,
-    RootSchema,
-    RootSchemaIndex,
 )
 from slidetap.orchestration import (
     DeletionService,
@@ -56,6 +51,7 @@ from slidetap.services import (
     ProjectService,
     SchemaService,
 )
+from tests.cli.container import serve
 
 pytestmark = pytest.mark.unittest
 
@@ -107,8 +103,7 @@ def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def opened_with_queue(
-    decoy: Decoy,
+def opened(
     batch_service: BatchService,
     project_service: ProjectService,
     metadata_import_service: MetadataImportService,
@@ -118,10 +113,9 @@ def opened_with_queue(
     item_service: ItemService,
     schema_service: SchemaService,
     monkeypatch: pytest.MonkeyPatch,
-) -> list[bool]:
-    """The application's container, a decoy giving the services. Records
-    whether each command opened it with the queue."""
-    container = decoy.mock(cls=Container)
+) -> list[str]:
+    """Give the commands the services. Gives the database each command
+    opened."""
     services = {
         BatchService: batch_service,
         ProjectService: project_service,
@@ -132,19 +126,7 @@ def opened_with_queue(
         ItemService: item_service,
         SchemaService: schema_service,
     }
-    for service_type, service in services.items():
-        decoy.when(container.get(service_type)).then_return(service)
-    opened: list[bool] = []
-
-    @contextmanager
-    def open_container(
-        db_uri: str = "", with_queue: bool = False
-    ) -> Iterator[Container]:
-        opened.append(with_queue)
-        yield container
-
-    monkeypatch.setattr(ApplicationContainer, "open", open_container)
-    return opened
+    return serve(monkeypatch, services)
 
 
 @pytest.fixture
@@ -181,7 +163,7 @@ class TestBatchCreate:
         batch_service: BatchService,
         known_project: Project,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -199,11 +181,11 @@ class TestBatchCreate:
         # Assert
         assert exit_code == ExitCode.OK
         assert str(batch.uid) in out
-        assert opened_with_queue == [False]
+        assert opened == [""]
 
     def test_an_unknown_project_fails(
         self,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -254,7 +236,7 @@ class TestBatchSearch:
         self,
         known_batch: Batch,
         searched_files: list[tuple[str, str, bytes]],
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         filename: str,
@@ -273,13 +255,13 @@ class TestBatchSearch:
         assert exit_code == ExitCode.OK
         assert searched_files == [(filename, content_type, b"criteria")]
         assert "metadata_searching" in out
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_the_content_type_can_be_given(
         self,
         known_batch: Batch,
         searched_files: list[tuple[str, str, bytes]],
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -308,7 +290,7 @@ class TestBatchSearch:
         batch_service: BatchService,
         metadata_import_service: MetadataImportService,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -338,7 +320,7 @@ class TestBatchSearch:
         batch_service: BatchService,
         metadata_import_service: MetadataImportService,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -364,7 +346,7 @@ class TestBatchSearch:
         decoy: Decoy,
         metadata_import_service: MetadataImportService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -391,7 +373,7 @@ class TestBatchSearch:
         decoy: Decoy,
         metadata_import_service: MetadataImportService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -421,7 +403,7 @@ class TestBatchSearch:
     def test_a_missing_file_is_a_usage_error(
         self,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
     ):
@@ -436,7 +418,7 @@ class TestBatchSearch:
 
         # Assert
         assert exit_code == ExitCode.USAGE
-        assert opened_with_queue == []
+        assert opened == []
 
 
 class TestBatchSteps:
@@ -452,7 +434,7 @@ class TestBatchSteps:
         decoy: Decoy,
         image_pipeline_service: ImagePipelineService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         command: str,
         status: BatchStatus,
@@ -473,7 +455,7 @@ class TestBatchSteps:
         # Assert
         assert exit_code == ExitCode.OK
         assert json.loads(out)["status"] == status.value
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     @pytest.mark.parametrize(
         ["command", "status"],
@@ -487,7 +469,7 @@ class TestBatchSteps:
         decoy: Decoy,
         batch_service: BatchService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         command: str,
         status: BatchStatus,
@@ -508,14 +490,14 @@ class TestBatchSteps:
         # Assert
         assert exit_code == ExitCode.OK
         assert json.loads(out)["status"] == status.value
-        assert opened_with_queue == [False]
+        assert opened == [""]
 
     def test_a_refused_lock_is_refused(
         self,
         decoy: Decoy,
         batch_service: BatchService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -539,7 +521,7 @@ class TestBatchSteps:
         decoy: Decoy,
         metadata_export_service: MetadataExportService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         command: str,
         status: BatchStatus,
@@ -560,14 +542,14 @@ class TestBatchSteps:
         # Assert
         assert exit_code == ExitCode.OK
         assert json.loads(out)["status"] == status.value
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_a_batch_the_application_will_not_export_alone_is_refused(
         self,
         decoy: Decoy,
         metadata_export_service: MetadataExportService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -595,7 +577,7 @@ class TestBatchSteps:
     )
     def test_an_unknown_batch_fails(
         self,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         command: list[str],
     ):
@@ -618,7 +600,7 @@ class TestBatchDelete:
         decoy: Decoy,
         deletion_service: DeletionService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Act
@@ -637,7 +619,7 @@ class TestBatchDelete:
         decoy: Decoy,
         deletion_service: DeletionService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -653,7 +635,7 @@ class TestBatchDelete:
         # Assert
         assert exit_code == ExitCode.OK
         assert "deleting" in out
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
 
 class TestProjectSteps:
@@ -662,7 +644,7 @@ class TestProjectSteps:
         decoy: Decoy,
         metadata_import_service: MetadataImportService,
         project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -676,14 +658,14 @@ class TestProjectSteps:
         # Assert
         assert exit_code == ExitCode.OK
         assert json.loads(out)["uid"] == str(project.uid)
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
     def test_complete_stores_the_project(
         self,
         decoy: Decoy,
         image_pipeline_service: ImagePipelineService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -703,7 +685,7 @@ class TestProjectSteps:
         decoy: Decoy,
         image_pipeline_service: ImagePipelineService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -723,7 +705,7 @@ class TestProjectSteps:
         decoy: Decoy,
         metadata_export_service: MetadataExportService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -743,7 +725,7 @@ class TestProjectSteps:
         decoy: Decoy,
         metadata_export_service: MetadataExportService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -761,7 +743,7 @@ class TestProjectSteps:
     @pytest.mark.parametrize("command", ["complete", "export"])
     def test_an_unknown_project_fails(
         self,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
         command: str,
     ):
@@ -780,7 +762,7 @@ class TestProjectSteps:
         decoy: Decoy,
         deletion_service: DeletionService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Act
@@ -796,7 +778,7 @@ class TestProjectSteps:
         decoy: Decoy,
         deletion_service: DeletionService,
         known_project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -811,44 +793,24 @@ class TestProjectSteps:
 
         # Assert
         assert exit_code == ExitCode.OK
-        assert opened_with_queue == [True]
+        assert opened == [""]
 
 
 class TestWait:
     @pytest.fixture
     def failed_images(
-        self,
-        decoy: Decoy,
-        project_service: ProjectService,
-        schema_service: SchemaService,
-        item_service: ItemService,
-        project: Project,
-        schema: RootSchema,
+        self, decoy: Decoy, batch_service: BatchService
     ) -> dict[ImageStatus, int]:
         """How many images of the batch are in each status, none unless set."""
-        decoy.when(project_service.get(project.uid)).then_return(project)
-        root = decoy.mock(cls=RootSchemaIndex)
-        decoy.when(root.images).then_return(schema.images)
-        decoy.when(schema_service.root_of_dataset(project.dataset_uid)).then_return(
-            root
-        )
         counts: dict[ImageStatus, int] = {}
 
         def count(
-            schema_uid: UUID,
-            dataset_uid: UUID,
-            batch_uid: UUID,
-            status_filter: list[ImageStatus],
-        ) -> int:
-            return sum(counts.get(status, 0) for status in status_filter)
+            batch_uid: UUID, statuses: Iterable[ImageStatus]
+        ) -> dict[ImageStatus, int]:
+            return {status: counts[status] for status in statuses if counts.get(status)}
 
         decoy.when(
-            item_service.get_count_for_schema(
-                matchers.Anything(),
-                matchers.Anything(),
-                matchers.Anything(),
-                status_filter=matchers.Anything(),
-            )
+            batch_service.get_image_counts(matchers.Anything(), matchers.Anything())
         ).then_do(count)
         return counts
 
@@ -859,7 +821,7 @@ class TestWait:
         batch_service: BatchService,
         image_pipeline_service: ImagePipelineService,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -892,7 +854,7 @@ class TestWait:
         image_pipeline_service: ImagePipelineService,
         batch: Batch,
         failed_images: dict[ImageStatus, int],
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -922,7 +884,7 @@ class TestWait:
         batch_service: BatchService,
         deletion_service: DeletionService,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -947,7 +909,7 @@ class TestWait:
         batch_service: BatchService,
         metadata_export_service: MetadataExportService,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -981,7 +943,7 @@ class TestWait:
     def test_a_timeout_without_wait_is_a_usage_error(
         self,
         known_batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Act
@@ -992,7 +954,6 @@ class TestWait:
         # Assert
         assert exit_code == ExitCode.USAGE
         assert err == "Error: --timeout needs --wait.\n"
-        assert opened_with_queue == []
 
     @pytest.mark.usefixtures("failed_images")
     def test_complete_waits_until_every_batch_is_stored(
@@ -1003,7 +964,7 @@ class TestWait:
         image_pipeline_service: ImagePipelineService,
         known_project: Project,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -1032,7 +993,7 @@ class TestWait:
         image_pipeline_service: ImagePipelineService,
         known_project: Project,
         batch: Batch,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange
@@ -1061,7 +1022,7 @@ class TestWait:
         batch_service: BatchService,
         deletion_service: DeletionService,
         project: Project,
-        opened_with_queue: list[bool],
+        opened: list[str],
         capsys: pytest.CaptureFixture[str],
     ):
         # Arrange

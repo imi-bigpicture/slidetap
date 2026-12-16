@@ -15,8 +15,7 @@
 """``slidetap task``: what the background queue holds, pausing its queues, and
 changing the priority of the work waiting in it.
 
-These open the task queue, so the application's ``create_container()`` must
-take further providers.
+These need the task queue, which the application's ``cli_container`` gives.
 """
 
 import getpass
@@ -27,10 +26,11 @@ from typing import Annotated
 from uuid import UUID
 
 import typer
+from dishka import FromDishka
 from procrastinate import App as TaskApp
 from procrastinate.jobs import Job
 
-from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.context import inject
 from slidetap.cli.errors import CliError, ExitCode
 from slidetap.cli.output import Json, print_heading, print_json, print_table
 from slidetap.migrations.cli import DbUri
@@ -67,51 +67,6 @@ def count_rows(counts: list[TaskCounts]) -> list[tuple[object, ...]]:
         )
         for count in counts
     ]
-
-
-def summarize(task_queue_service: TaskQueueService, json: bool) -> None:
-    """Print how many jobs of each queue and of each task are in each status."""
-    queues = task_queue_service.get_queue_counts()
-    tasks = task_queue_service.get_task_counts()
-    if json:
-        print_json({"queues": queues, "tasks": tasks})
-        return
-    typer.echo("Queues:")
-    print_table(COUNT_HEADERS, count_rows(queues))
-    print_heading("Tasks")
-    print_table(COUNT_HEADERS, count_rows(tasks))
-
-
-def list_jobs(
-    task_queue_service: TaskQueueService,
-    status: TaskJobStatus | None,
-    task: str | None,
-    queue: str | None,
-    limit: int,
-    json: bool,
-) -> None:
-    """Print the newest jobs, filtered by what is given."""
-    jobs = task_queue_service.get_jobs(
-        status=status, task=task, queue=queue, limit=limit
-    )
-    if json:
-        print_json(jobs)
-        return
-    print_table(
-        (
-            "id",
-            "task",
-            "queue",
-            "status",
-            "priority",
-            "attempts",
-            "deferred",
-            "started",
-            "finished",
-            "arguments",
-        ),
-        [job_row(job) for job in jobs],
-    )
 
 
 def job_row(job: TaskJob) -> tuple[object, ...]:
@@ -155,14 +110,28 @@ LimitOption = Annotated[
 
 
 @app.command("summary")
-def summary_command(db_uri: DbUri = "", json: Json = False) -> None:
+@inject
+def summary_command(
+    task_queue_service: FromDishka[TaskQueueService],
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """Count the jobs of each queue and of each task, by status."""
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        summarize(container.get(TaskQueueService), json)
+    queues = task_queue_service.get_queue_counts()
+    tasks = task_queue_service.get_task_counts()
+    if json:
+        print_json({"queues": queues, "tasks": tasks})
+        return
+    typer.echo("Queues:")
+    print_table(COUNT_HEADERS, count_rows(queues))
+    print_heading("Tasks")
+    print_table(COUNT_HEADERS, count_rows(tasks))
 
 
 @app.command("list")
+@inject
 def list_command(
+    task_queue_service: FromDishka[TaskQueueService],
     status: StatusOption = None,
     task: TaskOption = None,
     queue: QueueOption = None,
@@ -171,8 +140,27 @@ def list_command(
     json: Json = False,
 ) -> None:
     """List the newest jobs, newest first."""
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        list_jobs(container.get(TaskQueueService), status, task, queue, limit, json)
+    jobs = task_queue_service.get_jobs(
+        status=status, task=task, queue=queue, limit=limit
+    )
+    if json:
+        print_json(jobs)
+        return
+    print_table(
+        (
+            "id",
+            "task",
+            "queue",
+            "status",
+            "priority",
+            "attempts",
+            "deferred",
+            "started",
+            "finished",
+            "arguments",
+        ),
+        [job_row(job) for job in jobs],
+    )
 
 
 QueueArgument = Annotated[
@@ -259,15 +247,23 @@ def describe_pause(pause: QueuePause) -> str:
     return f"until {local(pause.until)}"
 
 
-def pause_queue(
-    control: TaskControlService,
-    queue: str,
-    for_: str | None,
-    until: str | None,
-    reason: str | None,
-    json: bool,
+@app.command("pause")
+@inject
+def pause_command(
+    queue: QueueArgument,
+    control: FromDishka[TaskControlService],
+    for_: ForOption = None,
+    until: UntilOption = None,
+    reason: ReasonOption = None,
+    db_uri: DbUri = "",
+    json: Json = False,
 ) -> None:
-    """Pause a queue and say until when."""
+    """Pause a queue: its workers take no new jobs, and let those they run
+    finish.
+
+    The jobs waiting stay in the queue as they are, to be taken once the pause
+    ends, by `task resume` or at the end given by --for or --until.
+    """
     try:
         pause = control.pause(queue, reason, getpass.getuser(), pause_end(for_, until))
     except ValueError as error:
@@ -282,7 +278,14 @@ def pause_queue(
     )
 
 
-def resume_queue(control: TaskControlService, queue: str, json: bool) -> None:
+@app.command("resume")
+@inject
+def resume_command(
+    queue: QueueArgument,
+    control: FromDishka[TaskControlService],
+    db_uri: DbUri = "",
+    json: Json = False,
+) -> None:
     """End the pause of a queue."""
     pause = control.resume(queue)
     if json:
@@ -291,8 +294,12 @@ def resume_queue(control: TaskControlService, queue: str, json: bool) -> None:
     typer.echo(f"Resumed queue {queue}, paused since {local(pause.paused_at)}.")
 
 
-def list_pauses(control: TaskControlService, json: bool) -> None:
-    """Print the queues paused, oldest pause first."""
+@app.command("pauses")
+@inject
+def pauses_command(
+    control: FromDishka[TaskControlService], db_uri: DbUri = "", json: Json = False
+) -> None:
+    """List the queues paused, oldest pause first."""
     pauses = control.get_pauses()
     if json:
         print_json(pauses)
@@ -313,41 +320,6 @@ def list_pauses(control: TaskControlService, json: bool) -> None:
             for pause in pauses
         ],
     )
-
-
-@app.command("pause")
-def pause_command(
-    queue: QueueArgument,
-    for_: ForOption = None,
-    until: UntilOption = None,
-    reason: ReasonOption = None,
-    db_uri: DbUri = "",
-    json: Json = False,
-) -> None:
-    """Pause a queue: its workers take no new jobs, and let those they run
-    finish.
-
-    The jobs waiting stay in the queue as they are, to be taken once the pause
-    ends, by `task resume` or at the end given by --for or --until.
-    """
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        pause_queue(container.get(TaskControlService), queue, for_, until, reason, json)
-
-
-@app.command("resume")
-def resume_command(
-    queue: QueueArgument, db_uri: DbUri = "", json: Json = False
-) -> None:
-    """End the pause of a queue."""
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        resume_queue(container.get(TaskControlService), queue, json)
-
-
-@app.command("pauses")
-def pauses_command(db_uri: DbUri = "", json: Json = False) -> None:
-    """List the queues paused, oldest pause first."""
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        list_pauses(container.get(TaskControlService), json)
 
 
 PRIORITY_STEP = 5
@@ -448,49 +420,11 @@ def describe_selector(selector: JobSelector) -> str:
     )
 
 
-def prioritize_jobs(
-    task_app: TaskApp,
-    control: TaskControlService,
-    queue: str | None,
-    task: str | None,
-    project_uid: UUID | None,
-    batch_uid: UUID | None,
-    raise_priority: bool,
-    lower: bool,
-    to: int | None,
-    reset: bool,
-    apply: bool,
-    json: bool,
-) -> None:
-    """Change the priority of the jobs waiting, or count what would change."""
-    choose, what = priority_of(control, raise_priority, lower, to, reset)
-    selector = job_selector(task_app, queue, task, project_uid, batch_uid)
-    change = control.prioritize(selector, choose, apply)
-    if json:
-        print_json({"applied": apply, "change": change})
-        return
-    jobs = (
-        f"{change.changed} of the {change.waiting} job(s) waiting of "
-        f"{describe_selector(selector)}"
-    )
-    if apply:
-        typer.echo(
-            f"Changed {jobs}: {what}. Jobs queued later have the priority of "
-            "their task."
-        )
-    else:
-        typer.echo(
-            f"Would {what} of {jobs}. Nothing was changed: give --apply to change it."
-        )
-    if change.unknown_task:
-        typer.echo(
-            f"{change.unknown_task} job(s) of a task the application does not have "
-            "were left as they are."
-        )
-
-
 @app.command("prioritize")
+@inject
 def prioritize_command(
+    task_app: FromDishka[TaskApp],
+    control: FromDishka[TaskControlService],
     queue: SelectQueueOption = None,
     task: SelectTaskOption = None,
     project: ProjectSelectOption = None,
@@ -530,18 +464,27 @@ def prioritize_command(
     the priority of their task. Without --apply the jobs that would change are
     counted.
     """
-    with ApplicationContainer.open(db_uri, with_queue=True) as container:
-        prioritize_jobs(
-            container.get(TaskApp),
-            container.get(TaskControlService),
-            queue,
-            task,
-            project,
-            batch,
-            raise_priority,
-            lower,
-            to,
-            reset,
-            apply,
-            json,
+    choose, what = priority_of(control, raise_priority, lower, to, reset)
+    selector = job_selector(task_app, queue, task, project, batch)
+    change = control.prioritize(selector, choose, apply)
+    if json:
+        print_json({"applied": apply, "change": change})
+        return
+    jobs = (
+        f"{change.changed} of the {change.waiting} job(s) waiting of "
+        f"{describe_selector(selector)}"
+    )
+    if apply:
+        typer.echo(
+            f"Changed {jobs}: {what}. Jobs queued later have the priority of "
+            "their task."
+        )
+    else:
+        typer.echo(
+            f"Would {what} of {jobs}. Nothing was changed: give --apply to change it."
+        )
+    if change.unknown_task:
+        typer.echo(
+            f"{change.unknown_task} job(s) of a task the application does not have "
+            "were left as they are."
         )

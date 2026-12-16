@@ -152,6 +152,42 @@ class BatchService:
                 failed=count([ImageStatus.STORING_FAILED]),
             )
 
+    def get_image_counts(
+        self,
+        uid: UUID,
+        statuses: Iterable[ImageStatus],
+        session: Session | None = None,
+    ) -> dict[ImageStatus, int]:
+        """How many images of the batch are in each of the statuses that any is
+        in, in the order given.
+
+        Counted over the images of the batch, selected or not, of every image
+        schema of the root of its project.
+
+        Raises
+        ------
+        NotFoundError
+            There is no such batch.
+        """
+        with self._database_service.get_session(session) as session:
+            batch = self._database_service.get_batch(session, uid)
+            image_schemas = self._schema_service.root_of(
+                batch.project, session
+            ).images.values()
+            counts = {
+                status: sum(
+                    self._database_service.get_item_count(
+                        session,
+                        image_schema,
+                        batch=batch.uid,
+                        status_filter=[status],
+                    )
+                    for image_schema in image_schemas
+                )
+                for status in statuses
+            }
+            return {status: count for status, count in counts.items() if count > 0}
+
     def assert_can_change(self, uid: UUID, session: Session | None = None) -> None:
         """Refuse a change to the project the batch is of, where it cannot be
         changed.

@@ -12,17 +12,23 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 
+"""The container of the application a command works on, and the services a
+command is given from it."""
+
 import os
 from pathlib import Path
-from types import ModuleType
 
 import pytest
-from decoy import Decoy, matchers
-from dishka import Container, Provider
+import typer
+from decoy import Decoy
+from dishka import Container, FromDishka, Provider, Scope, make_container
 from procrastinate import App as TaskApp
+from typer.core import TyperGroup
+from typer.main import get_command
 
-from slidetap.cli.context import ApplicationContainer
+from slidetap.cli.context import ApplicationContainer, OpenedTaskAppProvider, inject
 from slidetap.cli.errors import CliError
+from slidetap.migrations.cli import DbUri
 from slidetap.orchestration import (
     ImagePipelineService,
     MetadataExportService,
@@ -35,159 +41,166 @@ from tests.cli.container import create_container
 
 pytestmark = pytest.mark.unittest
 
+CONTAINER = """
+from dishka import Container, Provider, Scope, make_container
 
-def container_module(create_container: object) -> ModuleType:
-    module = ModuleType("application.container")
-    module.create_container = create_container  # type: ignore[attr-defined]
-    return module
+
+def create_container() -> Container:
+    provider = Provider(scope=Scope.APP)
+    provider.provide(lambda: "{name}", provides=str)
+    return make_container(provider)
+"""
 
 
 @pytest.fixture
-def application(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An application named by SLIDETAP_TASK_APP, put back after the test."""
-    monkeypatch.setenv("SLIDETAP_TASK_APP", "application")
-    monkeypatch.setenv("SLIDETAP_DBURI", "postgresql://set/before")
+def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder of an application package that SLIDETAP_TASK_APP names, put
+    back after the test."""
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("SLIDETAP_TASK_APP", f"application_{tmp_path.name}")
+    folder = tmp_path / f"application_{tmp_path.name}"
+    folder.mkdir()
+    (folder / "__init__.py").write_text("")
+    return folder
 
 
-@pytest.mark.usefixtures("application")
 class TestApplicationContainer:
-    def test_without_queue_the_container_is_created_bare_and_closed(
-        self, decoy: Decoy, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ["modules", "expected"],
+        [
+            (["container", "cli_container"], "cli_container"),
+            (["container"], "container"),
+        ],
+    )
+    def test_the_container_is_that_of_cli_container_or_else_container(
+        self, package: Path, modules: list[str], expected: str
     ):
         # Arrange
-        container = decoy.mock(cls=Container)
-
-        def create_container() -> Container:
-            return container
-
-        monkeypatch.setattr(
-            ApplicationContainer,
-            "_container_module",
-            staticmethod(lambda: container_module(create_container)),
-        )
+        for module in modules:
+            (package / f"{module}.py").write_text(CONTAINER.format(name=module))
 
         # Act
-        with ApplicationContainer.open() as opened:
+        with ApplicationContainer.open() as container:
             # Assert
-            assert opened is container
-            decoy.verify(container.close(), times=0)
-        decoy.verify(container.close(), times=1)
+            assert container.get(str) == expected
 
-    def test_a_database_given_is_put_where_the_container_reads_it(
-        self, decoy: Decoy, monkeypatch: pytest.MonkeyPatch
+
+class TestOpenedTaskAppProvider:
+    def test_the_task_app_is_opened_when_first_given_and_closed_with_the_container(
+        self, decoy: Decoy
     ):
         # Arrange
-        container = decoy.mock(cls=Container)
-        monkeypatch.setattr(
-            ApplicationContainer,
-            "_container_module",
-            staticmethod(lambda: container_module(lambda: container)),
-        )
-
-        # Act
-        with ApplicationContainer.open("postgresql://given/here"):
-            # Assert
-            assert os.environ["SLIDETAP_DBURI"] == "postgresql://given/here"
-
-    def test_with_queue_the_task_queue_is_given_and_opened(
-        self, decoy: Decoy, monkeypatch: pytest.MonkeyPatch
-    ):
-        # Arrange
-        container = decoy.mock(cls=Container)
         task_app = decoy.mock(cls=TaskApp)
-        decoy.when(container.get(TaskApp)).then_return(task_app)
-        given: list[Provider] = []
-
-        def create_container(*providers: Provider) -> Container:
-            given.extend(providers)
-            return container
-
-        monkeypatch.setattr(
-            ApplicationContainer,
-            "_container_module",
-            staticmethod(lambda: container_module(create_container)),
-        )
+        provider = Provider(scope=Scope.APP)
+        provider.provide(lambda: task_app, provides=TaskApp)
+        container = make_container(provider, OpenedTaskAppProvider())
 
         # Act
-        with ApplicationContainer.open(with_queue=True):
-            # Assert
-            decoy.verify(task_app.open(), times=1)
-            decoy.verify(task_app.close(), times=0)
-        assert [type(provider) for provider in given] == [
-            ProcrastinateAppProvider,
-            OrchestrationProvider,
-        ]
-        decoy.verify(task_app.close(), times=1)
-        decoy.verify(container.close(), times=1)
-
-    def test_with_queue_a_container_taking_no_providers_is_refused(
-        self, decoy: Decoy, monkeypatch: pytest.MonkeyPatch
-    ):
-        # Arrange
-        container = decoy.mock(cls=Container)
-        monkeypatch.setattr(
-            ApplicationContainer,
-            "_container_module",
-            staticmethod(lambda: container_module(lambda: container)),
-        )
-
-        # Act & Assert
-        with (
-            pytest.raises(CliError, match="takes no providers"),
-            ApplicationContainer.open(with_queue=True),
-        ):
-            pass
-        decoy.verify(container.get(matchers.Anything()), times=0)
-
-    def test_the_container_is_closed_when_the_command_fails(
-        self, decoy: Decoy, monkeypatch: pytest.MonkeyPatch
-    ):
-        # Arrange
-        container = decoy.mock(cls=Container)
-        monkeypatch.setattr(
-            ApplicationContainer,
-            "_container_module",
-            staticmethod(lambda: container_module(lambda: container)),
-        )
-
-        # Act
-        with pytest.raises(RuntimeError), ApplicationContainer.open():
-            raise RuntimeError("The command failed.")
+        container.get(TaskApp)
+        container.get(TaskApp)
 
         # Assert
-        decoy.verify(container.close(), times=1)
+        decoy.verify(task_app.open(), times=1)
+        decoy.verify(task_app.close(), times=0)
+        container.close()
+        decoy.verify(task_app.close(), times=1)
+
+    def test_a_task_app_never_given_is_never_opened(self, decoy: Decoy):
+        # Arrange
+        task_app = decoy.mock(cls=TaskApp)
+        provider = Provider(scope=Scope.APP)
+        provider.provide(lambda: task_app, provides=TaskApp)
+        container = make_container(provider, OpenedTaskAppProvider())
+
+        # Act
+        container.close()
+
+        # Assert
+        decoy.verify(task_app.open(), times=0)
 
 
-def test_without_an_application_it_says_how_to_name_one(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # Arrange
-    monkeypatch.delenv("SLIDETAP_TASK_APP", raising=False)
+class Greeter:
+    def greet(self, name: str) -> str:
+        return f"Hello {name}"
 
-    # Act & Assert
-    with (
-        pytest.raises(CliError, match="SLIDETAP_TASK_APP"),
-        ApplicationContainer.open(),
+
+def greeting_app() -> typer.Typer:
+    """A command group of one command given a service the application gives,
+    and one given a service it does not."""
+    app = typer.Typer()
+
+    @app.command()
+    @inject
+    def greet(name: str, greeter: FromDishka[Greeter], db_uri: DbUri = "") -> None:
+        typer.echo(greeter.greet(name))
+
+    @app.command()
+    @inject
+    def queue(task_app: FromDishka[TaskApp]) -> None:
+        typer.echo(task_app)
+
+    return app
+
+
+def run_command(app: typer.Typer, *arguments: str) -> None:
+    get_command(app).main(list(arguments), standalone_mode=False)
+
+
+class TestInject:
+    @pytest.fixture
+    def created(self, monkeypatch: pytest.MonkeyPatch) -> list[Container]:
+        """The application gives a greeter. Gives each container it created."""
+        monkeypatch.setenv("SLIDETAP_DBURI", "postgresql://set/before")
+        created: list[Container] = []
+
+        def create_container() -> Container:
+            provider = Provider(scope=Scope.APP)
+            provider.provide(Greeter)
+            container = make_container(provider)
+            created.append(container)
+            return container
+
+        monkeypatch.setattr(
+            ApplicationContainer,
+            "_create_container",
+            staticmethod(lambda: create_container),
+        )
+        return created
+
+    def test_a_command_is_given_the_service_it_names(
+        self, created: list[Container], capsys: pytest.CaptureFixture[str]
     ):
-        pass
+        # Act
+        run_command(greeting_app(), "greet", "world")
 
+        # Assert
+        assert capsys.readouterr().out == "Hello world\n"
+        assert len(created) == 1
 
-def test_a_container_module_without_create_container_is_named(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    # Arrange
-    monkeypatch.setattr(
-        ApplicationContainer,
-        "_container_module",
-        staticmethod(lambda: ModuleType("application.container")),
-    )
+    def test_a_service_given_is_not_an_option(self):
+        # Act
+        group = get_command(greeting_app())
+        assert isinstance(group, TyperGroup)
+        options = [parameter.name for parameter in group.commands["greet"].params]
 
-    # Act & Assert
-    with (
-        pytest.raises(CliError, match="application.container has no"),
-        ApplicationContainer.open(),
+        # Assert
+        assert options == ["name", "db_uri"]
+
+    def test_the_database_given_is_where_the_container_reads_it(
+        self, created: list[Container]
     ):
-        pass
+        # Act
+        run_command(greeting_app(), "greet", "world", "--db-uri", "postgresql://given")
+
+        # Assert
+        assert os.environ["SLIDETAP_DBURI"] == "postgresql://given"
+
+    def test_a_service_the_application_does_not_give_is_named(
+        self, created: list[Container]
+    ):
+        # Act & Assert
+        with pytest.raises(CliError, match="does not give App"):
+            run_command(greeting_app(), "queue")
 
 
 @pytest.mark.parametrize(
@@ -199,14 +212,17 @@ def test_a_container_module_without_create_container_is_named(
         TaskQueueService,
     ],
 )
-def test_an_application_container_gives_the_orchestration_services(
+def test_the_orchestration_providers_give_the_services_that_queue_work(
     database_uri: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     service_type: type,
 ):
-    """The container of an application, given the task queue as a command
-    that queues work gives it, has every service such a command needs."""
+    """SlideTap's orchestration and task queue providers, added to the shared
+    providers as an application's cli_container adds them, give every service a
+    command that queues work needs. Built on the test application's shared
+    container, without the provider that opens the Procrastinate app, which
+    connects."""
     # Arrange
     config = tmp_path / "config.yaml"
     config.write_text("{}")

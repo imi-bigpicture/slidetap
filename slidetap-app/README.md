@@ -226,6 +226,26 @@ def create_container() -> Container:
 The example app builds the providers in `container.py` once, and its web and
 task apps add theirs to them.
 
+The `slidetap` commands use the container of `create_container()` in a
+`cli_container` module, if the package has one, or else the one above. The
+commands that queue work need the task queue in it, which the example app's
+`cli_container.py` adds:
+
+```python
+from slidetap.cli.context import OpenedTaskAppProvider
+from slidetap.orchestration import OrchestrationProvider
+from slidetap.task import ProcrastinateAppProvider
+
+
+def create_container() -> Container:
+    return container.create_container(
+        ProcrastinateAppProvider(), OrchestrationProvider(), OpenedTaskAppProvider()
+    )
+```
+
+`OpenedTaskAppProvider` opens the Procrastinate app only for a command that uses
+it.
+
 For ad-hoc / debugging runs (custom queues, `--verbose`, …) the
 Procrastinate CLI is still available:
 
@@ -370,9 +390,10 @@ on every deploy, and not by the web app:
 ```
 
 `SLIDETAP_TASK_APP` names the application's package, as it does for
-`slidetap-task-worker`. The command imports its `container` module and calls
-`create_container()`, a function taking no arguments that returns a dishka
-`Container` with the `BaseProvider` and the configuration (`--db-uri` can be
+`slidetap-task-worker`. The command imports its `cli_container` module, or else
+its `container` module, and calls `create_container()`, a function taking no
+arguments that returns a dishka `Container` with the `BaseProvider` and the
+configuration (`--db-uri` can be
 given instead of `SLIDETAP_DBURI`). The command gives the stored mappers the
 family of their root, migrates the mappers whose attributes the schema
 migrations move, and then injects the mapper sheets of the

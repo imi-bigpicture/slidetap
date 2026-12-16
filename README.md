@@ -42,7 +42,7 @@ Configure the application environment by creating an .env-file:
 - SLIDETAP_SECRET_KEY: Secret key used to sign tokens, at least 32 bytes long.
 - SLIDETAP_CONFIG_FILE: Path to the config.yaml read by the Python applications.
 - SLIDETAP_WEB_APP: Uvicorn target for the web application, as `package.module:attribute`.
-- SLIDETAP_TASK_APP: Dotted name of the package whose `task_app.py` exposes `task_app` and whose `container.py` exposes `create_container()`.
+- SLIDETAP_TASK_APP: Dotted name of the package whose `task_app.py` exposes `task_app` and whose `container.py` exposes `create_container()`, as may a `cli_container.py` for the `slidetap` commands.
 
 ```bash
 SLIDETAP_SERVERNAME=server_hostname

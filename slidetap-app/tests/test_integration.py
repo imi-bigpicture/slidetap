@@ -58,6 +58,7 @@ from slidetap.external_interfaces.implementations.json_file_auth import (
 )
 from slidetap.model import BatchStatus, ImageStatus, ProjectStatus
 from slidetap.service_provider import BaseProvider
+from slidetap.services import MapperMigrationService, MapperService
 from slidetap.task import (
     ProcrastinateAppProvider,
     SlideTapTaskAppFactory,
@@ -243,7 +244,9 @@ def app(
 ) -> FastAPI:
     proc_app, container = task_app
     # As `slidetap-mappers set-up` does on deploy, before the web app starts.
-    MapperSetUp.from_container(container).run()
+    MapperSetUp(
+        container.get(MapperService), container.get(MapperMigrationService)
+    ).run()
     app_override = Provider(scope=Scope.APP)
     app_override.provide(lambda: proc_app, provides=TaskApp)
     web_container = make_async_container(
