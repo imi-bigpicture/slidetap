@@ -2,7 +2,7 @@
 # them.
 
 # build stage
-FROM node:26.12.1-alpine3.24 AS build-stage
+FROM node:26.13.1-alpine3.24 AS build-stage
 
 LABEL maintainer="erik.o.gabrielsson@sectra.com"
 WORKDIR /app
