@@ -64,6 +64,30 @@ class SeedClearedError(NotAllowedActionError):
         )
 
 
+class ProjectNotCompletedError(NotAllowedActionError):
+    """Raised for storing a project to the outbox before every batch of it is
+    curated."""
+
+    def __init__(self, project_uid: UUID):
+        self.project_uid = project_uid
+        super().__init__("Can only complete a project whose batches are all curated.")
+
+
+class MissingPseudonymsError(NotAllowedActionError):
+    """Raised for an export of a project with items that have no pseudonym.
+
+    An item is named in a bundle by its pseudonym and by nothing else, so an
+    item without one could be neither named nor pointed at.
+    """
+
+    def __init__(self, missing: int):
+        self.missing = missing
+        super().__init__(
+            f"{missing} items to export have no pseudonym. A project whose "
+            "pseudonyms have been cleared cannot be exported."
+        )
+
+
 class MigrationError(Exception):
     """Raised where a migration returns what it may not.
 

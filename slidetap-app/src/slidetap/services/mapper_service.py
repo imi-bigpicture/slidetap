@@ -53,6 +53,7 @@ from slidetap.model import (
     UnmappedValue,
     UnmappedValueRemap,
 )
+from slidetap.model.batch_status import REMAPPABLE_BATCH_STATUSES
 from slidetap.model.mapper import MapperCreate, MappingItemCreate
 from slidetap.services.attribute_service import AttributeService
 from slidetap.services.database_service import DatabaseService
@@ -143,14 +144,6 @@ class MapperIndex:
 
 class MapperService:
     """Mapper service should be used to interface with mappers."""
-
-    _STABLE_BATCH_STATUSES = frozenset(
-        {
-            BatchStatus.METADATA_SEARCH_COMPLETE,
-            BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
-            BatchStatus.IMAGE_POST_PROCESSING_COMPLETE,
-        }
-    )
 
     def __init__(
         self,
@@ -732,6 +725,52 @@ class MapperService:
                 session, mapper_uid
             )
             return [mapping.model for mapping in mappings]
+
+    def get_stale_mapping_items(self) -> list[tuple[Mapper, MappingItem]]:
+        """The stored mapping items of the plugin's mappers whose expressions
+        its mapper injector no longer gives.
+
+        Setting up the mappers adds and updates the mapping items the injector
+        gives, but keeps those it no longer gives, so an expression changed
+        since stays beside its replacement. A mapping item made by hand for one
+        of these mappers is among them too, as nothing stored tells the two
+        apart.
+
+        Returns
+        -------
+        list[tuple[Mapper, MappingItem]]
+            Each such mapping item with its mapper, by mapper and expression.
+        """
+        if self._mapper_injector is None:
+            return []
+        with self._database_service.get_session() as session:
+            # A mapper may be given in more than one group, so what is given for
+            # it is gathered before anything is compared.
+            given: dict[UUID, tuple[Mapper, set[str]]] = {}
+            for _, mappers in self._mapper_injector.inject():
+                for mapper, items in mappers:
+                    stored = self._database_service.get_mapper_for_schemas(
+                        session,
+                        mapper.attribute_schema_uid,
+                        mapper.root_attribute_schema_uid,
+                    )
+                    if stored is None:
+                        continue
+                    _, expressions = given.setdefault(stored.uid, (stored.model, set()))
+                    expressions.update(item.expression for item in items)
+            return [
+                (stored_mapper, mapping.model)
+                for stored_mapper, expressions in sorted(
+                    given.values(), key=lambda entry: entry[0].name
+                )
+                for mapping in sorted(
+                    self._database_service.get_mappings_for_mapper(
+                        session, stored_mapper.uid
+                    ),
+                    key=lambda mapping: mapping.expression,
+                )
+                if mapping.expression not in expressions
+            ]
 
     def get_mapping_for_attribute(self, attribute: Attribute) -> MappingItem | None:
         pass
@@ -1613,7 +1652,7 @@ class MapperService:
             remapped = skipped = 0
             for item_uid, attributes in attributes_by_item.items():
                 item = self._database_service.get_item(session, item_uid)
-                if item.batch.status not in self._STABLE_BATCH_STATUSES:
+                if item.batch.status not in REMAPPABLE_BATCH_STATUSES:
                     skipped += 1
                     continue
                 self._remap_item_attributes(session, item, project_mappers, attributes)
@@ -1622,7 +1661,7 @@ class MapperService:
             return UnmappedValueRemap(remapped_items=remapped, skipped_items=skipped)
 
     def _require_stable_batch(self, status: BatchStatus, batch_uid: UUID) -> None:
-        if status not in self._STABLE_BATCH_STATUSES:
+        if status not in REMAPPABLE_BATCH_STATUSES:
             raise NotAllowedActionError(
                 f"Cannot remap batch {batch_uid}: batch is in transient "
                 f"status {status.name}."

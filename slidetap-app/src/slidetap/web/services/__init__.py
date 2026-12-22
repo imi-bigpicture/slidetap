@@ -13,11 +13,15 @@
 #    limitations under the License.
 
 
-from slidetap.web.services.image_pipeline_service import ImagePipelineService
+# The orchestration services are given here as well, where the applications
+# built on SlideTap import them from.
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+    TaskQueueService,
+)
 from slidetap.web.services.login_service import LoginService
-from slidetap.web.services.metadata_export_service import MetadataExportService
-from slidetap.web.services.metadata_import_service import MetadataImportService
-from slidetap.web.services.task_queue_service import TaskQueueService
 
 __all__ = [
     "ImagePipelineService",

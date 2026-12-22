@@ -23,6 +23,7 @@ from slidetap.model import (
     Batch,
     ExportNotice,
     ExportPreviewFile,
+    MissingPseudonymsError,
     NotAllowedActionError,
     Project,
 )
@@ -75,6 +76,29 @@ class MetadataExportService:
             )
             self._project_service.revert_export(project.uid)
             raise
+
+    def export_project(self, project_uid: UUID) -> Project:
+        """Export a project that is wholly in the outbox, as :meth:`export`
+        does.
+
+        Raises
+        ------
+        NotAllowedActionError
+            If the project is not wholly in the outbox, see
+            `ProjectService.get_exportable`.
+        MissingPseudonymsError
+            If an item to export has no pseudonym.
+        """
+        project = self._project_service.get_exportable(project_uid)
+        # An item is named in a bundle by its pseudonym and by nothing else, and
+        # what writes the bundle leaves out what it has not been given: without
+        # this the export writes elements nothing can name or point at, and says
+        # nothing about having done so.
+        missing = self._item_service.items_missing_pseudonym(project.dataset_uid)
+        if missing > 0:
+            raise MissingPseudonymsError(missing)
+        self.export(project)
+        return project
 
     def store_batch(self, batch_uid: UUID) -> Batch:
         """Start storing the images of a locked batch into a bundle of its own,

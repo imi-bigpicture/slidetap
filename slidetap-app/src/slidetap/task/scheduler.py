@@ -251,8 +251,34 @@ class Scheduler:
         """
         self._logger.info(f"Remapping attributes in batch {batch_uid}")
         remap_batch_attributes.configure(
-            lock=f"remap-batch-{batch_uid}",
+            lock=self._remap_lock(batch_uid),
         ).defer(batch_uid=str(batch_uid))
+
+    def remapping_is_queued(self, batch_uid: UUID) -> bool:
+        """Whether a remap of the batch is waiting in the queue or running."""
+        return any(
+            self._app.job_manager.list_jobs(
+                lock=self._remap_lock(batch_uid), status=status
+            )
+            for status in ("todo", "doing")
+        )
+
+    def remapping_failed(self, batch_uid: UUID) -> bool:
+        """Whether the latest remap of the batch failed, with no retry left."""
+        jobs = [
+            job
+            for job in self._app.job_manager.list_jobs(lock=self._remap_lock(batch_uid))
+            if job.id is not None
+        ]
+        if not jobs:
+            return False
+        latest = max(jobs, key=lambda job: job.id or 0)
+        return latest.status == "failed"
+
+    @staticmethod
+    def _remap_lock(batch_uid: UUID) -> str:
+        """The lock remapping a batch takes, one remap of a batch at a time."""
+        return f"remap-batch-{batch_uid}"
 
     def delete_batch(self, batch: Batch) -> None:
         """Defer the deletion of a batch marked as deleting.

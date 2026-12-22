@@ -43,16 +43,40 @@ app must also register `ProcrastinateAppProvider`.
 
 ## Queues and priority
 
-Tasks are routed to one of three queues so that a long image conversion does
+Tasks are routed to one of four queues so that a long image conversion does
 not hold up a quick remap:
 
-- `image_processing` for download, conversion, and export of images.
+- `image_processing` for downloading and processing images, however the
+  application splits that between pre-processing and post-processing.
+- `image_storing` for storing processed images to the outbox.
 - `metadata_import` for metadata search and import.
 - `default` for everything else, including the recovery task.
+
+Each queue has workers of its own, so that its work does not take the slots of
+another queue, and each can be paused on its own.
 
 Priority is set per task and orders dispatch within a queue: long-running work
 is dispatched at low priority and latency-sensitive work such as retries and
 remaps at high priority, so a freed worker slot picks up the short job first.
+
+## Pausing a queue and changing priorities
+
+`slidetap task pause <queue>` pauses a queue, such as to free the network or
+the processors for something else. Its workers take no new jobs and let the
+jobs they run finish, and the jobs waiting stay as they are. The pause lasts
+until `slidetap task resume <queue>`, or for `--for` (such as `2h`) or until
+`--until` (such as `18:00`). `slidetap task pauses` lists the pauses, with who
+paused and why. A worker process notices a pause or a resume within
+`pause_poll_interval` seconds, and the workers of a resumed queue look for jobs
+again within five seconds more. Pausing `default` also stops remaps, exports,
+deletes and the recovery of stalled jobs.
+
+`slidetap task prioritize` changes the priority of the jobs waiting, chosen by
+`--queue`, `--task`, `--project` and `--batch`, such as to have one batch done
+before another. `--raise` and `--lower` move each job five ahead of or behind
+the rest of its kind, `--to` gives a priority and `--reset` the priority of the
+task. It counts what would change unless given `--apply`. Jobs queued later
+have the priority of their task.
 
 ## Failure and retry
 
@@ -70,9 +94,22 @@ overlapping ticks cannot race each other.
 
 ## Running a worker
 
-A worker is started with the `slidetap-task-worker` console script. It reads
-`concurrency` and `stalled_worker_timeout` from the `task:` section of
-`config.yaml`, and locates the Procrastinate `App` through `SLIDETAP_TASK_APP`,
+A worker process is started with the `slidetap-task-worker` console script. It
+runs a worker for each queue, and reads from the `task:` section of
+`config.yaml`:
+
+- `concurrency`: how many image processing jobs run in parallel, 4 by default.
+- `queue_concurrency`: how many jobs of other queues run in parallel, such as
+  `{image_storing: 2}`. Storing runs one at a time, metadata import and the
+  `default` queue two at a time, and the queue of an application's own tasks
+  one at a time, unless set here.
+
+Each of these is for one worker process: two processes run twice as many.
+- `stalled_worker_timeout`: seconds after which a silent worker is taken for
+  dead.
+- `pause_poll_interval`: seconds between looking for queues paused or resumed.
+
+It locates the Procrastinate `App` through `SLIDETAP_TASK_APP`,
 which is the dotted name of the package whose `task_app.py` exposes `task_app`:
 
 ```console
@@ -84,7 +121,8 @@ The worker refuses to start against a database that has not been migrated, so
 See the [back-end README](https://github.com/imi-bigpicture/slidetap/blob/main/slidetap-app/README.md)
 for how to build the task application and apply migrations.
 
-Run as many workers as you need. They share the queue through the database. The
+Run as many worker processes as you need. They share the queue through the
+database. The
 image tasks and the remap tasks are idempotent under redelivery: an entry guard
 inspects the current status and decides whether to run, take over from a dead
 worker, or skip, so a job delivered twice does not do its work twice.

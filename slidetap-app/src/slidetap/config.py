@@ -16,7 +16,7 @@
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -149,6 +149,15 @@ class DicomizationConfig:
         return cls(levels, include_labels, include_overviews, threads)
 
 
+DEFAULT_QUEUE_CONCURRENCY: Mapping[str, int] = {
+    "image_storing": 1,
+    "metadata_import": 2,
+    "default": 2,
+}
+"""Number of jobs of each queue but image processing a worker process runs in
+parallel, where the config does not say."""
+
+
 @dataclass(frozen=True)
 class TaskConfig:
     """Configuration for the background task queue."""
@@ -160,8 +169,18 @@ class TaskConfig:
     """When True, run tasks synchronously for local development/tests."""
 
     concurrency: int = 4
-    """Number of jobs a worker process runs in parallel.
+    """Number of image processing jobs a worker process runs in parallel.
     """
+
+    queue_concurrency: Mapping[str, int] = field(default_factory=dict)
+    """Number of jobs of each queue a worker process runs in parallel, where
+    not :data:`DEFAULT_QUEUE_CONCURRENCY`. Each queue has workers of its own,
+    so the slots of one queue are not taken by the jobs of another.
+    """
+
+    pause_poll_interval: float = 10.0
+    """Seconds between the worker process looking for queues paused or
+    resumed."""
 
     stalled_worker_timeout: float = 30.0
     """Seconds after which Procrastinate considers a silent worker dead.
@@ -171,6 +190,18 @@ class TaskConfig:
         "INFO"
     )
     """Root log level for the worker process."""
+
+    def concurrency_of(self, queue: str) -> int:
+        """How many jobs of the queue a worker process runs in parallel.
+
+        Set in :attr:`queue_concurrency`, else :attr:`concurrency` for image
+        processing, else :data:`DEFAULT_QUEUE_CONCURRENCY`, else one.
+        """
+        if queue in self.queue_concurrency:
+            return self.queue_concurrency[queue]
+        if queue == "image_processing":
+            return self.concurrency
+        return DEFAULT_QUEUE_CONCURRENCY.get(queue, 1)
 
     @classmethod
     def parse(cls, parser: ConfigParser) -> "TaskConfig":
@@ -187,6 +218,15 @@ class TaskConfig:
             ),
             stalled_worker_timeout=sub.get_yaml_or_default(
                 "stalled_worker_timeout", 30.0
+            ),
+            queue_concurrency={
+                str(queue): int(slots)
+                for queue, slots in (
+                    sub.get_yaml_or_default("queue_concurrency", None) or {}
+                ).items()
+            },
+            pause_poll_interval=float(
+                sub.get_yaml_or_default("pause_poll_interval", 10.0)
             ),
             log_level=sub.get_yaml_or_default("log_level", "INFO"),
         )

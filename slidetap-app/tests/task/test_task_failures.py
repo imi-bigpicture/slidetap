@@ -17,12 +17,15 @@ run again, and what the scheduler does when a task cannot be deferred."""
 
 import datetime
 from collections.abc import Callable, Iterator
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 from decoy import Decoy
 from decoy.matchers import Anything
+from procrastinate import App as TaskApp
+from procrastinate.jobs import Job
 from slidetap_example import ExampleSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -596,3 +599,65 @@ class TestStoringIsQueued:
 
         # Assert
         assert queued is expected
+
+
+@pytest.mark.unittest
+class TestRemapping:
+    @pytest.mark.parametrize(
+        ("waiting", "running", "expected"),
+        [
+            (["job"], [], True),
+            ([], ["job"], True),
+            ([], [], False),
+        ],
+    )
+    def test_remapping_is_queued_while_a_remap_of_the_batch_waits_or_runs(
+        self, decoy: Decoy, waiting: list[str], running: list[str], expected: bool
+    ):
+        # Arrange
+        batch_uid = uuid4()
+        app = decoy.mock(cls=TaskApp)
+        lock = f"remap-batch-{batch_uid}"
+        decoy.when(app.job_manager.list_jobs(lock=lock, status="todo")).then_return(
+            cast(list[Job], waiting)
+        )
+        decoy.when(app.job_manager.list_jobs(lock=lock, status="doing")).then_return(
+            cast(list[Job], running)
+        )
+        scheduler = Scheduler(app)
+
+        # Act
+        queued = scheduler.remapping_is_queued(batch_uid)
+
+        # Assert
+        assert queued is expected
+
+    @pytest.mark.parametrize(
+        ("statuses", "expected"),
+        [
+            ([], False),
+            (["failed"], True),
+            (["failed", "succeeded"], False),
+            (["succeeded", "failed"], True),
+        ],
+    )
+    def test_remapping_failed_when_the_latest_remap_of_the_batch_failed(
+        self, decoy: Decoy, statuses: list[str], expected: bool
+    ):
+        # Arrange
+        batch_uid = uuid4()
+        app = decoy.mock(cls=TaskApp)
+        jobs = [
+            SimpleNamespace(id=job_id, status=status)
+            for job_id, status in enumerate(statuses, start=1)
+        ]
+        decoy.when(
+            app.job_manager.list_jobs(lock=f"remap-batch-{batch_uid}")
+        ).then_return(cast(list[Job], list(reversed(jobs))))
+        scheduler = Scheduler(app)
+
+        # Act
+        failed = scheduler.remapping_failed(batch_uid)
+
+        # Assert
+        assert failed is expected

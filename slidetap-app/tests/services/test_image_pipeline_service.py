@@ -25,13 +25,13 @@ from sqlalchemy.orm import Session
 from slidetap.application_policy import ApplicationPolicy
 from slidetap.database import DatabaseBatch, DatabaseImage
 from slidetap.model import Batch, BatchStatus, ImageStatus
+from slidetap.orchestration import ImagePipelineService
 from slidetap.services import (
     BatchService,
     DatabaseService,
     SchemaService,
 )
 from slidetap.task import Scheduler
-from slidetap.web.services import ImagePipelineService
 
 
 @pytest.fixture()

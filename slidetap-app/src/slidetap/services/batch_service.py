@@ -152,6 +152,43 @@ class BatchService:
                 failed=count([ImageStatus.STORING_FAILED]),
             )
 
+    def get_image_counts(
+        self,
+        uid: UUID,
+        statuses: Iterable[ImageStatus],
+        session: Session | None = None,
+    ) -> dict[ImageStatus, int]:
+        """How many images of the batch are in each of the statuses that any is
+        in, in the order given.
+
+        Counted over the selected images of the batch, those it is completed
+        with, of every image schema of the root of its project.
+
+        Raises
+        ------
+        NotFoundError
+            There is no such batch.
+        """
+        with self._database_service.get_session(session) as session:
+            batch = self._database_service.get_batch(session, uid)
+            image_schemas = self._schema_service.root_of(
+                batch.project, session
+            ).images.values()
+            counts = {
+                status: sum(
+                    self._database_service.get_item_count(
+                        session,
+                        image_schema,
+                        batch=batch.uid,
+                        selected=True,
+                        status_filter=[status],
+                    )
+                    for image_schema in image_schemas
+                )
+                for status in statuses
+            }
+            return {status: count for status, count in counts.items() if count > 0}
+
     def assert_can_change(self, uid: UUID, session: Session | None = None) -> None:
         """Refuse a change to the project the batch is of, where it cannot be
         changed.
@@ -909,6 +946,36 @@ class BatchService:
                 include_status=[ImageStatus.STORING_FAILED],
                 selected=True,
             )
+
+    def storing_stopped(
+        self,
+        batch: UUID | Batch | DatabaseBatch,
+        session: Session | None = None,
+    ) -> bool:
+        """Whether storing the batch's images has stopped short: an image of it
+        failed to store, and none is left to store.
+
+        The batch then stays storing, though nothing stores it, until the image
+        that failed is retried or deselected.
+
+        Parameters
+        ----------
+        batch: UUID | Batch | DatabaseBatch
+            Batch whose storing to look at.
+        session: Session | None = None
+            Session to use.
+        """
+        with self._database_service.get_session(session) as session:
+            batch = self._database_service.get_batch(session, batch)
+            if self.image_that_failed_to_store(batch, session) is None:
+                return False
+            left_to_store = self._database_service.get_first_image_for_batch(
+                session,
+                batch_uid=batch.uid,
+                include_status=[ImageStatus.POST_PROCESSED, ImageStatus.STORING],
+                selected=True,
+            )
+            return left_to_store is None
 
     def set_as_completed(
         self,

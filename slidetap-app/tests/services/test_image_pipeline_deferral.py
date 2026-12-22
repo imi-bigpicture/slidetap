@@ -41,6 +41,8 @@ from slidetap.model import (
     NotAllowedActionError,
     Project,
 )
+from slidetap.orchestration.image_pipeline_service import ImagePipelineService
+from slidetap.orchestration.metadata_export_service import MetadataExportService
 from slidetap.services import (
     BatchService,
     DatabaseService,
@@ -52,8 +54,6 @@ from slidetap.services import (
     VerificationService,
 )
 from slidetap.task import DeferError, Scheduler
-from slidetap.web.services.image_pipeline_service import ImagePipelineService
-from slidetap.web.services.metadata_export_service import MetadataExportService
 
 
 class StoredBatch:

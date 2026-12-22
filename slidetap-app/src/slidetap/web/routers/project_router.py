@@ -30,14 +30,24 @@ from slidetap.model import (
     AnyAttribute,
     AttributeMigrationIssue,
     ItemGrouping,
+    MissingPseudonymsError,
     NotAllowedActionError,
+    NotFoundError,
     Project,
     ProjectActions,
     ProjectMigration,
+    ProjectNotCompletedError,
     ProjectNotEditableError,
 )
 from slidetap.model.private_attribute_summary import PrivateAttributeSummary
 from slidetap.model.validation import ProjectValidation
+from slidetap.orchestration import (
+    DeletionService,
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+    SchemaMigrationService,
+)
 from slidetap.services import (
     ItemGroupingService,
     ItemService,
@@ -45,14 +55,8 @@ from slidetap.services import (
     ProjectService,
     ValidationService,
 )
-from slidetap.task import Scheduler
 from slidetap.web.routers.dependencies import create_logger_dependency
 from slidetap.web.routers.responses import RepseudonymizeResponse, StatusResponse
-from slidetap.web.services import (
-    ImagePipelineService,
-    MetadataExportService,
-    MetadataImportService,
-)
 from slidetap.web.services.login_service import require_valid_token
 
 Logger = Annotated[logging.Logger, Depends(create_logger_dependency(__name__))]
@@ -148,9 +152,7 @@ def update_project(
 @project_router.post("/project/{project_uid}/complete")
 def complete(
     project_uid: UUID,
-    project_service: FromDishka[ProjectService],
     image_pipeline_service: FromDishka[ImagePipelineService],
-    logger: Logger,
 ) -> Project:
     """Write the images of every curated batch of the project to the outbox.
 
@@ -168,27 +170,21 @@ def complete(
     Project
         Project data.
     """
-    project = project_service.get_completed(project_uid)
-    if project is None:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail="Can only complete a project whose batches are all curated.",
-        )
-    logger.info(f"Storing images of project {project_uid} to outbox.")
     try:
-        image_pipeline_service.store_project(project_uid)
+        return image_pipeline_service.complete_project(project_uid)
+    except ProjectNotCompletedError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST, detail=str(exception)
+        ) from exception
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    return project
 
 
 @project_router.post("/project/{project_uid}/export")
 def export(
     project_uid: UUID,
-    project_service: FromDishka[ProjectService],
-    item_service: FromDishka[ItemService],
     metadata_export_service: FromDishka[MetadataExportService],
     logger: Logger,
 ) -> Project:
@@ -209,33 +205,16 @@ def export(
         Project data if successful.
     """
     try:
-        project = project_service.get_exportable(project_uid)
+        return metadata_export_service.export_project(project_uid)
+    except MissingPseudonymsError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST, detail=str(exception)
+        ) from exception
     except NotAllowedActionError as exception:
         logger.info(f"Refused export of project {project_uid}: {exception}")
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    logger.info("Exporting project to outbox")
-    # An item is named in a bundle by its pseudonym and by nothing else, and
-    # what writes the bundle leaves out what it has not been given: without
-    # this the export writes elements nothing can name or point at, and says
-    # nothing about having done so.
-    missing = item_service.items_missing_pseudonym(project.dataset_uid)
-    if missing > 0:
-        raise HTTPException(
-            status_code=HTTPStatus.BAD_REQUEST,
-            detail=(
-                f"{missing} items to export have no pseudonym. A project whose "
-                f"pseudonyms have been cleared cannot be exported."
-            ),
-        )
-    try:
-        metadata_export_service.export(project)
-    except NotAllowedActionError as exception:
-        raise HTTPException(
-            status_code=HTTPStatus.CONFLICT, detail=str(exception)
-        ) from exception
-    return project
 
 
 @project_router.post("/project/{project_uid}/repseudonymize")
@@ -546,9 +525,7 @@ def get_project_migration(
 @project_router.post("/project/{project_uid}/migration")
 def create_project_migration(
     project_uid: UUID,
-    migration_service: FromDishka[MigrationService],
-    scheduler: FromDishka[Scheduler],
-    logger: Logger,
+    schema_migration_service: FromDishka[SchemaMigrationService],
 ) -> ProjectMigration:
     """Create the migration of the project to another root schema.
 
@@ -575,22 +552,18 @@ def create_project_migration(
         If there is no such project (404).
     """
     try:
-        migration = migration_service.create(project_uid)
+        return schema_migration_service.start(project_uid)
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    try:
-        scheduler.plan_migration(project_uid)
+    except NotFoundError:
+        raise
     except Exception as exception:
-        # Set as migrating already, and nothing would ever plan it.
-        logger.error(f"Failed to start migrating project {project_uid}", exc_info=True)
-        migration_service.revert(project_uid)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to start the migration",
         ) from exception
-    return migration
 
 
 @project_router.put(
@@ -639,9 +612,7 @@ def resolve_project_migration_attribute_issue(
 @project_router.post("/project/{project_uid}/migration/submit")
 def submit_project_migration(
     project_uid: UUID,
-    migration_service: FromDishka[MigrationService],
-    scheduler: FromDishka[Scheduler],
-    logger: Logger,
+    schema_migration_service: FromDishka[SchemaMigrationService],
 ) -> ProjectMigration:
     """Complete the migration of the project, with every attribute issue
     resolved, in a task.
@@ -666,24 +637,18 @@ def submit_project_migration(
         If there is no such project, or it has no migration (404).
     """
     try:
-        migration = migration_service.submit(project_uid)
+        return schema_migration_service.submit(project_uid)
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    try:
-        scheduler.complete_migration(project_uid)
+    except NotFoundError:
+        raise
     except Exception as exception:
-        logger.error(
-            f"Failed to start completing the migration of project {project_uid}",
-            exc_info=True,
-        )
-        migration_service.resume_curating(project_uid)
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail="Failed to start completing the migration",
         ) from exception
-    return migration
 
 
 @project_router.delete("/project/{project_uid}/migration")
@@ -718,8 +683,7 @@ def revert_project_migration(
 @project_router.delete("/project/{project_uid}")
 def delete_project(
     project_uid: UUID,
-    project_service: FromDishka[ProjectService],
-    scheduler: FromDishka[Scheduler],
+    deletion_service: FromDishka[DeletionService],
     logger: Logger,
 ) -> StatusResponse:
     """Schedule the deletion of the project specified by id.
@@ -738,21 +702,17 @@ def delete_project(
     StatusResponse
         Scheduled status if successful.
     """
-    project = project_service.get_optional(project_uid)
-    if project is None:
+    try:
+        deletion_service.delete_project(project_uid)
+    except NotFoundError as exception:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND, detail="Project not found"
-        )
-    try:
-        project = project_service.set_as_deleting(project_uid)
+        ) from exception
     except NotAllowedActionError as exception:
         logger.info(f"Refused deletion of project {project_uid}: {exception}.")
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
-    logger.info(f"Scheduling deletion of project {project_uid}.")
-    try:
-        scheduler.delete_project(project)
     except Exception as exception:
         # The project stays marked as deleting, and deleting it again
         # schedules the deletion again.

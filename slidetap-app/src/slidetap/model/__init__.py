@@ -42,8 +42,10 @@ from slidetap.model.datetime_value import DatetimeType
 from slidetap.model.dzi import Dzi
 from slidetap.model.errors import (
     MigrationError,
+    MissingPseudonymsError,
     NotAllowedActionError,
     NotFoundError,
+    ProjectNotCompletedError,
     ProjectNotEditableError,
     SeedClearedError,
 )
@@ -197,6 +199,12 @@ from slidetap.model.table import (
     ItemValidity,
     TableRequest,
 )
+from slidetap.model.task_control import (
+    JobScope,
+    JobSelector,
+    PriorityChange,
+    QueuePause,
+)
 from slidetap.model.task_job import (
     TaskCounts,
     TaskJob,
@@ -220,9 +228,11 @@ from slidetap.model.verification import (
 )
 
 __all__ = [
+    "MissingPseudonymsError",
     "NotAllowedActionError",
     "NotFoundError",
     "MigrationError",
+    "ProjectNotCompletedError",
     "ProjectNotEditableError",
     "AnyAttribute",
     "AnyItem",
@@ -370,6 +380,10 @@ __all__ = [
     "StringAttribute",
     "StringAttributeSchema",
     "TableRequest",
+    "JobScope",
+    "JobSelector",
+    "PriorityChange",
+    "QueuePause",
     "TaskCounts",
     "TaskJob",
     "TaskJobStatus",

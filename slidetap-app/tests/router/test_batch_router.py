@@ -27,21 +27,23 @@ from fastapi.testclient import TestClient
 from slidetap.external_interfaces import FileParseError
 from slidetap.model import (
     Batch,
-    BatchStatus,
     BatchStoringProgress,
     NotAllowedActionError,
+    NotFoundError,
     ProjectNotEditableError,
+)
+from slidetap.orchestration import (
+    DeletionService,
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+    RemapService,
 )
 from slidetap.services import BatchService
 from slidetap.task import Scheduler
 from slidetap.web.app_factory import SlideTapWebAppFactory
 from slidetap.web.routers import batch_router
-from slidetap.web.services import (
-    ImagePipelineService,
-    LoginService,
-    MetadataExportService,
-    MetadataImportService,
-)
+from slidetap.web.services import LoginService
 
 
 @pytest.fixture()
@@ -75,6 +77,16 @@ def scheduler(decoy: Decoy):
 
 
 @pytest.fixture()
+def deletion_service(decoy: Decoy):
+    return decoy.mock(cls=DeletionService)
+
+
+@pytest.fixture()
+def remap_service(decoy: Decoy):
+    return decoy.mock(cls=RemapService)
+
+
+@pytest.fixture()
 def batch_router_app(
     simple_app: FastAPI,
     login_service: LoginService,
@@ -83,8 +95,12 @@ def batch_router_app(
     metadata_import_service: MetadataImportService,
     metadata_export_service: MetadataExportService,
     scheduler: Scheduler,
+    deletion_service: DeletionService,
+    remap_service: RemapService,
 ):
     service_provider = Provider(scope=Scope.APP)
+    service_provider.provide(lambda: remap_service, provides=RemapService)
+    service_provider.provide(lambda: deletion_service, provides=DeletionService)
     service_provider.provide(lambda: scheduler, provides=Scheduler)
     service_provider.provide(lambda: login_service, provides=LoginService)
     service_provider.provide(lambda: batch_service, provides=BatchService)
@@ -210,11 +226,16 @@ class TestSlideTapBatchRouter:
         }
 
     def test_delete_batch_not_found(
-        self, decoy: Decoy, test_client: TestClient, batch_service: BatchService
+        self,
+        decoy: Decoy,
+        test_client: TestClient,
+        deletion_service: DeletionService,
     ):
         # Arrange
         uid = uuid4()
-        decoy.when(batch_service.get_optional(uid)).then_return(None)
+        decoy.when(deletion_service.delete_batch(uid)).then_raise(
+            NotFoundError(f"Batch {uid} not found.")
+        )
 
         # Act
         response = test_client.delete(f"api/batches/batch/{uid}")
@@ -222,17 +243,15 @@ class TestSlideTapBatchRouter:
         # Assert
         assert response.status_code == HTTPStatus.NOT_FOUND
 
-    def test_delete_default_batch_is_refused(
+    def test_delete_batch_refused_is_a_conflict(
         self,
         decoy: Decoy,
         test_client: TestClient,
         batch: Batch,
-        batch_service: BatchService,
+        deletion_service: DeletionService,
     ):
         # Arrange
-        assert batch.is_default
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        decoy.when(batch_service.set_as_deleting(batch.uid)).then_raise(
+        decoy.when(deletion_service.delete_batch(batch.uid)).then_raise(
             NotAllowedActionError("The default batch cannot be deleted.")
         )
 
@@ -243,95 +262,82 @@ class TestSlideTapBatchRouter:
         assert response.status_code == HTTPStatus.CONFLICT
         assert "default" in response.json()["detail"]
 
-    def test_delete_batch_a_worker_holds_is_refused(
-        self,
-        decoy: Decoy,
-        test_client: TestClient,
-        batch: Batch,
-        batch_service: BatchService,
-    ):
-        # Arrange
-        batch = batch.model_copy(update={"is_default": False})
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        decoy.when(batch_service.set_as_deleting(batch.uid)).then_raise(
-            NotAllowedActionError("Cannot delete batch while it is searching")
-        )
-
-        # Act
-        response = test_client.delete(f"api/batches/batch/{batch.uid}")
-
-        # Assert
-        assert response.status_code == HTTPStatus.CONFLICT
-        assert "searching" in response.json()["detail"]
-
     def test_delete_batch_is_scheduled(
         self,
         decoy: Decoy,
         test_client: TestClient,
         batch: Batch,
-        batch_service: BatchService,
-        scheduler: Scheduler,
+        deletion_service: DeletionService,
     ):
-        # Arrange
-        batch = batch.model_copy(update={"is_default": False})
-        deleting = batch.model_copy(update={"status": BatchStatus.DELETING})
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        decoy.when(batch_service.set_as_deleting(batch.uid)).then_return(deleting)
-
         # Act
         response = test_client.delete(f"api/batches/batch/{batch.uid}")
 
         # Assert
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"status": "scheduled"}
-        decoy.verify(scheduler.delete_batch(deleting), times=1)
+        decoy.verify(deletion_service.delete_batch(batch.uid), times=1)
 
-    @pytest.mark.parametrize("editable", [True, False])
-    def test_a_remap_is_only_scheduled_where_the_project_can_be_edited(
+    def test_a_remap_is_scheduled(
         self,
         decoy: Decoy,
         test_client: TestClient,
         batch: Batch,
-        batch_service: BatchService,
-        scheduler: Scheduler,
-        editable: bool,
+        remap_service: RemapService,
     ):
-        """Refused when asked for rather than by the task, which nobody
-        would hear."""
-        # Arrange
-        batch.status = BatchStatus.METADATA_SEARCH_COMPLETE
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        if not editable:
-            decoy.when(batch_service.assert_can_change(batch.uid)).then_raise(
-                NotAllowedActionError("The project is view only")
-            )
-
         # Act
-        if editable:
-            response = test_client.post(f"api/batches/batch/{batch.uid}/remap")
-            assert response.status_code == HTTPStatus.OK
-        else:
-            with pytest.raises(NotAllowedActionError):
-                test_client.post(f"api/batches/batch/{batch.uid}/remap")
+        response = test_client.post(f"api/batches/batch/{batch.uid}/remap")
 
         # Assert
-        decoy.verify(
-            scheduler.remap_batch_attributes(batch.uid),
-            times=1 if editable else 0,
+        assert response.status_code == HTTPStatus.OK
+        assert response.json() == {"status": "scheduled"}
+        decoy.verify(remap_service.remap_batch(batch.uid), times=1)
+
+    def test_a_refused_remap_is_a_conflict(
+        self,
+        decoy: Decoy,
+        test_client: TestClient,
+        batch: Batch,
+        remap_service: RemapService,
+    ):
+        # Arrange
+        decoy.when(remap_service.remap_batch(batch.uid)).then_raise(
+            NotAllowedActionError("Batch batch is not remapped while locked.")
         )
+
+        # Act
+        response = test_client.post(f"api/batches/batch/{batch.uid}/remap")
+
+        # Assert
+        assert response.status_code == HTTPStatus.CONFLICT
+        assert "locked" in response.json()["detail"]
+
+    def test_a_remap_of_a_batch_that_is_not_there_is_not_found(
+        self,
+        decoy: Decoy,
+        test_client: TestClient,
+        batch: Batch,
+        remap_service: RemapService,
+    ):
+        # Arrange
+        decoy.when(remap_service.remap_batch(batch.uid)).then_raise(
+            NotFoundError("Batch not found.")
+        )
+
+        # Act
+        response = test_client.post(f"api/batches/batch/{batch.uid}/remap")
+
+        # Assert
+        assert response.status_code == HTTPStatus.NOT_FOUND
 
     def test_a_remap_that_cannot_be_scheduled_says_so(
         self,
         decoy: Decoy,
         test_client: TestClient,
         batch: Batch,
-        batch_service: BatchService,
-        scheduler: Scheduler,
+        remap_service: RemapService,
     ):
         # Arrange
-        batch.status = BatchStatus.METADATA_SEARCH_COMPLETE
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        decoy.when(scheduler.remap_batch_attributes(batch.uid)).then_raise(
+        decoy.when(remap_service.remap_batch(batch.uid)).then_raise(
             RuntimeError("queue unavailable")
         )
 
@@ -347,15 +353,10 @@ class TestSlideTapBatchRouter:
         decoy: Decoy,
         test_client: TestClient,
         batch: Batch,
-        batch_service: BatchService,
-        scheduler: Scheduler,
+        deletion_service: DeletionService,
     ):
         # Arrange
-        batch = batch.model_copy(update={"is_default": False})
-        deleting = batch.model_copy(update={"status": BatchStatus.DELETING})
-        decoy.when(batch_service.get_optional(batch.uid)).then_return(batch)
-        decoy.when(batch_service.set_as_deleting(batch.uid)).then_return(deleting)
-        decoy.when(scheduler.delete_batch(deleting)).then_raise(
+        decoy.when(deletion_service.delete_batch(batch.uid)).then_raise(
             RuntimeError("queue unavailable")
         )
 

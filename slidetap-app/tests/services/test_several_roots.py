@@ -70,6 +70,11 @@ from slidetap.model import (
     RootSchema,
     Sample,
 )
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+    MetadataImportService,
+)
 from slidetap.services import (
     AttributeService,
     BatchService,
@@ -96,11 +101,6 @@ from slidetap.task.tasks import (
     remap_batch_attributes,
     remap_dataset_attributes,
     store_batch_images_to_outbox,
-)
-from slidetap.web.services import (
-    ImagePipelineService,
-    MetadataExportService,
-    MetadataImportService,
 )
 
 

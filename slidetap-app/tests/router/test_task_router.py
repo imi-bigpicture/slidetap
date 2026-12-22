@@ -24,9 +24,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from slidetap.model import TaskCounts, TaskJob, TaskJobStatus
+from slidetap.orchestration import TaskQueueService
+from slidetap.orchestration.task_queue_service import DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT
 from slidetap.web.routers import task_router
-from slidetap.web.services import LoginService, TaskQueueService
-from slidetap.web.services.task_queue_service import DEFAULT_JOB_LIMIT, MAX_JOB_LIMIT
+from slidetap.web.services import LoginService
 
 
 @pytest.fixture()

@@ -20,8 +20,8 @@ import pytest
 from procrastinate.jobs import Job
 
 from slidetap.model import TaskJobStatus
-from slidetap.web.services import TaskQueueService
-from slidetap.web.services.task_queue_service import JOB_TIMES_QUERY
+from slidetap.orchestration import TaskQueueService
+from slidetap.orchestration.task_queue_service import JOB_TIMES_QUERY
 
 DEFERRED = datetime.datetime(2026, 10, 9, 12, 0, tzinfo=datetime.UTC)
 STARTED = datetime.datetime(2026, 10, 9, 12, 5, tzinfo=datetime.UTC)

@@ -29,20 +29,27 @@ from fastapi.testclient import TestClient
 from slidetap.model import (
     AttributeMigrationIssue,
     MigrationStatus,
+    MissingPseudonymsError,
     NotAllowedActionError,
     NotFoundError,
     Project,
     ProjectActions,
     ProjectMigration,
+    ProjectNotCompletedError,
     ProjectStatus,
     StringAttribute,
+)
+from slidetap.orchestration import (
+    DeletionService,
+    ImagePipelineService,
+    MetadataExportService,
+    SchemaMigrationService,
 )
 from slidetap.services import ItemGroupingService, ItemService, MigrationService
 from slidetap.services.project_service import ProjectService
 from slidetap.task import Scheduler
 from slidetap.web import SlideTapWebAppFactory
 from slidetap.web.routers import project_router
-from slidetap.web.services import ImagePipelineService, MetadataExportService
 from slidetap.web.services.login_service import LoginService
 
 RESOLVED_AT = datetime.datetime(2026, 1, 2)
@@ -101,6 +108,11 @@ def item_grouping_service(decoy: Decoy):
 
 
 @pytest.fixture()
+def deletion_service(decoy: Decoy):
+    return decoy.mock(cls=DeletionService)
+
+
+@pytest.fixture()
 def project_router_app(
     simple_app: FastAPI,
     login_service: LoginService,
@@ -111,11 +123,19 @@ def project_router_app(
     image_pipeline_service: ImagePipelineService,
     metadata_export_service: MetadataExportService,
     item_grouping_service: ItemGroupingService,
+    deletion_service: DeletionService,
 ):
     service_provider = Provider(scope=Scope.APP)
+    service_provider.provide(lambda: deletion_service, provides=DeletionService)
     service_provider.provide(lambda: login_service, provides=LoginService)
     service_provider.provide(lambda: project_service, provides=ProjectService)
     service_provider.provide(lambda: migration_service, provides=MigrationService)
+    # The real one, so that what the routes ask of the migration service and
+    # the scheduler through it is what is tested.
+    service_provider.provide(
+        lambda: SchemaMigrationService(migration_service, scheduler),
+        provides=SchemaMigrationService,
+    )
     service_provider.provide(lambda: scheduler, provides=Scheduler)
     service_provider.provide(lambda: item_service, provides=ItemService)
     service_provider.provide(
@@ -183,11 +203,13 @@ class TestSlideTapProjectRouter:
         assert response.status_code == HTTPStatus.OK
 
     def test_delete_project_not_found(
-        self, decoy: Decoy, test_client: TestClient, project_service: ProjectService
+        self, decoy: Decoy, test_client: TestClient, deletion_service: DeletionService
     ):
         # Arrange
         uid = uuid4()
-        decoy.when(project_service.get_optional(uid)).then_return(None)
+        decoy.when(deletion_service.delete_project(uid)).then_raise(
+            NotFoundError(f"Project {uid} not found.")
+        )
 
         # Act
         response = test_client.delete(f"api/projects/project/{uid}")
@@ -199,12 +221,11 @@ class TestSlideTapProjectRouter:
         self,
         decoy: Decoy,
         test_client: TestClient,
-        project_service: ProjectService,
+        deletion_service: DeletionService,
         project: Project,
     ):
         # Arrange
-        decoy.when(project_service.get_optional(project.uid)).then_return(project)
-        decoy.when(project_service.set_as_deleting(project.uid)).then_raise(
+        decoy.when(deletion_service.delete_project(project.uid)).then_raise(
             NotAllowedActionError("Cannot delete project while it is exporting")
         )
 
@@ -219,32 +240,26 @@ class TestSlideTapProjectRouter:
         self,
         decoy: Decoy,
         test_client: TestClient,
-        project_service: ProjectService,
-        scheduler: Scheduler,
+        deletion_service: DeletionService,
         project: Project,
     ):
-        # Arrange
-        deleting = project.model_copy(update={"status": ProjectStatus.DELETING})
-        decoy.when(project_service.get_optional(project.uid)).then_return(project)
-        decoy.when(project_service.set_as_deleting(project.uid)).then_return(deleting)
-
         # Act
         response = test_client.delete(f"api/projects/project/{project.uid}")
 
         # Assert
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"status": "scheduled"}
-        decoy.verify(scheduler.delete_project(deleting), times=1)
+        decoy.verify(deletion_service.delete_project(project.uid), times=1)
 
     def test_export_of_a_project_not_wholly_stored_is_refused(
         self,
         decoy: Decoy,
         test_client: TestClient,
-        project_service: ProjectService,
+        metadata_export_service: MetadataExportService,
         project: Project,
     ):
         # Arrange
-        decoy.when(project_service.get_exportable(project.uid)).then_raise(
+        decoy.when(metadata_export_service.export_project(project.uid)).then_raise(
             NotAllowedActionError("2 selected images are not stored")
         )
 
@@ -623,11 +638,13 @@ class TestSlideTapProjectRouter:
         self,
         decoy: Decoy,
         test_client: TestClient,
-        project_service: ProjectService,
+        image_pipeline_service: ImagePipelineService,
         project: Project,
     ):
         # Arrange
-        decoy.when(project_service.get_completed(project.uid)).then_return(None)
+        decoy.when(image_pipeline_service.complete_project(project.uid)).then_raise(
+            ProjectNotCompletedError(project.uid)
+        )
 
         # Act
         response = test_client.post(f"api/projects/project/{project.uid}/complete")
@@ -694,19 +711,36 @@ class TestSlideTapProjectRouter:
         assert response.status_code == HTTPStatus.OK
         assert response.json() == {"changed": 3}
 
+    def test_an_export_with_items_missing_a_pseudonym_is_a_bad_request(
+        self,
+        decoy: Decoy,
+        test_client: TestClient,
+        metadata_export_service: MetadataExportService,
+        project: Project,
+    ):
+        # Arrange
+        decoy.when(metadata_export_service.export_project(project.uid)).then_raise(
+            MissingPseudonymsError(3)
+        )
+
+        # Act
+        response = test_client.post(f"api/projects/project/{project.uid}/export")
+
+        # Assert
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        assert response.json()["detail"].startswith("3 items to export")
+
     def test_an_exportable_project_is_exported(
         self,
         decoy: Decoy,
         test_client: TestClient,
-        project_service: ProjectService,
-        item_service: ItemService,
+        metadata_export_service: MetadataExportService,
         project: Project,
     ):
         # Arrange
-        decoy.when(project_service.get_exportable(project.uid)).then_return(project)
-        decoy.when(
-            item_service.items_missing_pseudonym(project.dataset_uid)
-        ).then_return(0)
+        decoy.when(metadata_export_service.export_project(project.uid)).then_return(
+            project
+        )
 
         # Act
         response = test_client.post(f"api/projects/project/{project.uid}/export")

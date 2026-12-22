@@ -21,6 +21,7 @@ from slidetap.services.file_operations import FileOperations
 from slidetap.services.image_service import ImageCache, ImageService
 from slidetap.services.item_grouping_service import ItemGroupingService
 from slidetap.services.item_service import ItemService
+from slidetap.services.job_scope_service import JobScopeService
 from slidetap.services.mapper_service import (
     MapperCache,
     MapperInjectorInterface,
@@ -31,6 +32,7 @@ from slidetap.services.migration import MapperMigrationService, MigrationService
 from slidetap.services.model_service import ModelService
 from slidetap.services.overview_service import OverviewService
 from slidetap.services.project_service import ProjectService
+from slidetap.services.queue_pause_service import QueuePauseService
 from slidetap.services.repair_service import RepairService
 from slidetap.services.review_service import ReviewService
 from slidetap.services.schema_service import SchemaService
@@ -57,7 +59,9 @@ __all__ = [
     "MetadataSearchItemService",
     "MigrationService",
     "OverviewService",
+    "JobScopeService",
     "ProjectService",
+    "QueuePauseService",
     "SchemaService",
     "StorageService",
     "TagService",

@@ -55,6 +55,10 @@ from slidetap.model.item_select import (
     SelectionTreeRequest,
 )
 from slidetap.model.overview import OverviewRoot
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+)
 from slidetap.services import (
     ItemService,
     MapperService,
@@ -63,10 +67,6 @@ from slidetap.services import (
 )
 from slidetap.web.routers.dependencies import create_logger_dependency
 from slidetap.web.routers.login_router import require_valid_token
-from slidetap.web.services import (
-    ImagePipelineService,
-    MetadataExportService,
-)
 
 Logger = Annotated[logging.Logger, Depends(create_logger_dependency(__name__))]
 

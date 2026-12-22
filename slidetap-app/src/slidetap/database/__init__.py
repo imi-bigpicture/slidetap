@@ -54,6 +54,7 @@ from slidetap.database.project_migration import (
     DatabaseMigrationEntity,
     DatabaseProjectMigration,
 )
+from slidetap.database.queue_pause import DatabaseQueuePause
 from slidetap.database.review_issue import DatabaseReviewIssue
 from slidetap.database.unmapped_value import DatabaseUnmappedValue
 from slidetap.database.verification import (
@@ -89,6 +90,7 @@ __all__ = [
     "DatabaseMappingItem",
     "DatabaseMapperGroup",
     "DatabaseMetadataSearchItem",
+    "DatabaseQueuePause",
     "DatabaseReviewIssue",
     "DatabaseProjectMigration",
     "DatabaseMigrationEntity",

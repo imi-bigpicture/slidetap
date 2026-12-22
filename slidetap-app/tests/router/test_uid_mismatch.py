@@ -31,6 +31,10 @@ from slidetap_example import ExampleSchema
 
 from slidetap.model import Batch, CodeAttribute, Dataset, Mapper, MappingItem
 from slidetap.model.item import Sample
+from slidetap.orchestration import (
+    ImagePipelineService,
+    MetadataExportService,
+)
 from slidetap.services import (
     AttributeService,
     DatasetService,
@@ -44,11 +48,7 @@ from slidetap.web.routers import (
     item_router,
     mapper_router,
 )
-from slidetap.web.services import (
-    ImagePipelineService,
-    LoginService,
-    MetadataExportService,
-)
+from slidetap.web.services import LoginService
 
 
 def _returning(service: Any) -> Callable[[], Any]:
