@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 
 from procrastinate import App as TaskApp
 from procrastinate import signals
@@ -43,6 +44,10 @@ class QueueWorkers:
     would be taken for dead, and its jobs queued again while they still run.
     It is instead pointed at a queue no job is in, which Procrastinate reads
     each time it takes a job.
+
+    Procrastinate runs a sync task, as SlideTap's are, on the event loop's
+    default thread pool, so the workers are run with a pool of a thread for
+    each slot, and one for reading the pauses.
     """
 
     def __init__(
@@ -96,6 +101,12 @@ class QueueWorkers:
         )
 
     @property
+    def threads(self) -> int:
+        """The threads the workers need: one for each slot of every queue, and
+        one for reading the pauses, so that neither waits for a free thread."""
+        return sum(worker.concurrency for worker in self._workers.values()) + 1
+
+    @property
     def workers(self) -> Mapping[str, Worker]:
         """The worker of each queue."""
         return self._workers
@@ -111,8 +122,12 @@ class QueueWorkers:
         jobs running finish.
 
         The queues paused are read before the workers start, so that a queue
-        paused when the process starts takes no job.
+        paused when the process starts takes no job. The event loop is given a
+        default thread pool of the threads the workers need.
         """
+        asyncio.get_running_loop().set_default_executor(
+            ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="job")
+        )
         await self.follow_pauses()
         running = {
             queue: asyncio.create_task(worker.run(), name=f"worker {queue}")

@@ -441,6 +441,59 @@ class TestQueueWorkers:
         assert ran == ["long", "other queue", "short while paused"]
 
 
+def test_every_slot_runs_a_job_at_once_with_the_pauses_still_read(
+    task_app: TaskApp,
+):
+    """With more slots than Python's default thread pool has threads, at most
+    32, every slot runs a job at once, and the pauses are read while they do."""
+    # Arrange
+    slots = 40
+    together = threading.Barrier(slots, timeout=5)
+    finish = threading.Event()
+    running_together: list[int] = []
+    reads: list[set[str]] = []
+
+    @task_app.task(name="test:together", queue="image_processing")
+    def run_together(number: int) -> None:
+        together.wait()
+        running_together.append(number)
+        finish.wait(5)
+
+    def paused_queues() -> set[str]:
+        reads.append(set())
+        return set()
+
+    workers = QueueWorkers(
+        task_app,
+        concurrency_of=lambda queue: slots if queue == "image_processing" else 1,
+        paused_queues=paused_queues,
+        poll_interval=0.02,
+        worker_options={"fetch_job_polling_interval": 0.02, "listen_notify": False},
+    )
+
+    async def scenario() -> tuple[int, int]:
+        for number in range(slots):
+            await run_together.defer_async(number=number)
+        stop = asyncio.Event()
+        running = asyncio.create_task(workers.run_until(stop))
+        try:
+            await until(lambda: len(running_together) == slots)
+            reads_when_full = len(reads)
+            await until(lambda: len(reads) > reads_when_full)
+            return len(running_together), len(reads) - reads_when_full
+        finally:
+            finish.set()
+            stop.set()
+            await running
+
+    # Act
+    ran_together, reads_while_full = asyncio.run(asyncio.wait_for(scenario(), 10))
+
+    # Assert
+    assert ran_together == slots
+    assert reads_while_full > 0
+
+
 def test_queue_paused_at_start_takes_no_job(task_app: TaskApp):
     # Arrange
     ran: list[str] = []

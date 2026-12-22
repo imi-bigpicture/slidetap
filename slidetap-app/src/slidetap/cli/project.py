@@ -35,6 +35,7 @@ from slidetap.cli.batch import (
     describe_failed_images,
     failed_images,
     finish_remap,
+    is_busy,
 )
 from slidetap.cli.change import Yes, confirm
 from slidetap.cli.context import inject
@@ -56,7 +57,6 @@ from slidetap.model import (
     ProjectMigration,
     ProjectStatus,
 )
-from slidetap.model.batch_status import BUSY_BATCH_STATUSES
 from slidetap.orchestration import (
     DeletionService,
     ImagePipelineService,
@@ -161,7 +161,7 @@ def finish_project(
         if latest is None:
             return False
         return latest.status in WAITED_PROJECT_STATUSES or any(
-            batch.status in BUSY_BATCH_STATUSES
+            is_busy(batch_service, batch)
             for batch in batch_service.get_all(project_uid=project.uid)
         )
 

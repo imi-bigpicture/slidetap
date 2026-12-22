@@ -903,6 +903,51 @@ class TestWait:
         assert exit_code == ExitCode.OK
         assert out == "Batch batch name is deleted.\n"
 
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            ["batch", "store", "BATCH", "--wait", "--timeout", "5"],
+            ["project", "complete", "PROJECT", "--wait", "--timeout", "5"],
+        ],
+    )
+    def test_storing_stopped_by_a_failed_image_ends_the_wait(
+        self,
+        decoy: Decoy,
+        batch_service: BatchService,
+        metadata_export_service: MetadataExportService,
+        image_pipeline_service: ImagePipelineService,
+        known_project: Project,
+        known_batch: Batch,
+        failed_images: dict[ImageStatus, int],
+        opened: list[str],
+        capsys: pytest.CaptureFixture[str],
+        arguments: list[str],
+    ):
+        # Arrange
+        failed_images[ImageStatus.STORING_FAILED] = 1
+        storing = in_status(known_batch, BatchStatus.IMAGE_STORING)
+        decoy.when(batch_service.get_optional(known_batch.uid)).then_return(storing)
+        decoy.when(batch_service.get_all(project_uid=known_project.uid)).then_return(
+            [storing]
+        )
+        decoy.when(batch_service.storing_stopped(known_batch.uid)).then_return(True)
+        decoy.when(metadata_export_service.store_batch(known_batch.uid)).then_return(
+            storing
+        )
+        decoy.when(
+            image_pipeline_service.complete_project(known_project.uid)
+        ).then_return(known_project)
+        uids = {"BATCH": str(known_batch.uid), "PROJECT": str(known_project.uid)}
+
+        # Act
+        exit_code, _, err = run(
+            capsys, *[uids.get(argument, argument) for argument in arguments]
+        )
+
+        # Assert
+        assert exit_code == ExitCode.FAILED
+        assert "1 images failed: storing_failed 1." in err
+
     def test_running_past_the_timeout_times_out(
         self,
         decoy: Decoy,

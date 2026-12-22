@@ -213,13 +213,27 @@ FAILED_IMAGE_STATUSES = (
 
 
 def failed_images(batch_service: BatchService, batch: Batch) -> dict[str, int]:
-    """How many images of a batch are in each failed status any is in."""
+    """How many selected images of a batch are in each failed status any is
+    in."""
     return {
         image_status.name.lower(): count
         for image_status, count in batch_service.get_image_counts(
             batch.uid, FAILED_IMAGE_STATUSES
         ).items()
     }
+
+
+def is_busy(batch_service: BatchService, batch: Batch) -> bool:
+    """Whether work on a batch is still going on.
+
+    A batch left storing because an image failed to store, with no image left
+    to store, is not: it stays storing until the image is retried or deselected.
+    """
+    if batch.status not in BUSY_BATCH_STATUSES:
+        return False
+    return batch.status != BatchStatus.IMAGE_STORING or not (
+        batch_service.storing_stopped(batch.uid)
+    )
 
 
 def describe_failed_images(failed: dict[str, int]) -> str:
@@ -255,7 +269,7 @@ def finish_batch(
     def is_running() -> bool:
         nonlocal latest
         latest = batch_service.get_optional(batch.uid)
-        return latest is not None and latest.status in BUSY_BATCH_STATUSES
+        return latest is not None and is_busy(batch_service, latest)
 
     waiter.wait(is_running, f"batch {batch.name}")
     if latest is None:
