@@ -36,13 +36,14 @@ pytestmark = pytest.mark.integration
 def application(
     database_uri: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The example application on the test's database, with an empty
-    configuration."""
+    """The example application on the test's database and in a storage folder
+    of the test, with an empty configuration."""
     config = tmp_path / "config.yaml"
     config.write_text("{}")
     monkeypatch.setenv("SLIDETAP_CONFIG_FILE", str(config))
     monkeypatch.setenv("SLIDETAP_TASK_APP", "tests.cli")
     monkeypatch.setenv("SLIDETAP_DBURI", database_uri)
+    monkeypatch.setenv("SLIDETAP_STORAGE", str(tmp_path / "storage"))
 
 
 @pytest.fixture()
