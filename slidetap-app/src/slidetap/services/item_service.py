@@ -78,9 +78,12 @@ from slidetap.model import (
 )
 from slidetap.model.hierarchy import HierarchyNode
 from slidetap.model.item_select import (
+    ConflictedSearchResult,
+    DeletedItemInOtherBatch,
     ItemBulkSelect,
     ItemSelect,
     ItemSelectResult,
+    RestoreDeletedDependencies,
     SelectionChange,
     SelectionTree,
     SelectionTreeNode,
@@ -108,6 +111,23 @@ from slidetap.services.selection_cascade import (
 )
 from slidetap.services.tag_service import TagService
 from slidetap.services.validation_service import ValidationService
+
+
+@dataclass
+class Conflict:
+    """A search result of a batch whose items depend on items deleted in other
+    batches."""
+
+    identifier: str
+    """The search result as it was searched for, or the item's identifier."""
+    item: DatabaseItem
+    """The item the search found for it."""
+    depends_on: list[DatabaseItem]
+    """The deleted items its items depend on."""
+    search_result: bool = True
+    """Whether it is a search result, or an item of the batch under none of
+    the search results in conflict, such as one left in the project when the
+    search result that brought it was deleted in Curate."""
 
 
 @dataclass
@@ -538,6 +558,295 @@ class ItemService:
             touched.update({item.uid: item for item in named})
             self._validate_touched(touched.values(), session, outcome.valid_before)
             return self._selection_result(outcome, False, session)
+
+    def conflicts(self, batch_uid: UUID) -> list[ConflictedSearchResult]:
+        """Search results of the batch whose items depend on items deleted in
+        other batches, directly or through other items.
+
+        A search finds an item it already has by identifier and puts what it
+        finds under it, also when the item was deleted in the batch that first
+        found it. What is deleted only because its batch is locked is left
+        out, since nothing can be decided about it.
+
+        Parameters
+        ----------
+        batch_uid: UUID
+            Batch whose search results are looked at.
+
+        Returns
+        -------
+        list[ConflictedSearchResult]
+            The search results, each with the deleted items it depends on, the
+            batch each is in, and whether it is frozen.
+        """
+        with self._database_service.get_session() as session:
+            batch = self._database_service.get_batch(session, batch_uid)
+            return [
+                ConflictedSearchResult(
+                    identifier=conflict.identifier,
+                    item_uid=conflict.item.uid,
+                    search_result=conflict.search_result,
+                    depends_on=[
+                        DeletedItemInOtherBatch(
+                            uid=item.uid,
+                            identifier=item.identifier,
+                            pseudonym=item.pseudonym,
+                            schema_uid=item.schema_uid,
+                            item_value_type=item.item_value_type,
+                            batch_uid=item.batch_uid,
+                            batch_name=item.batch.name,
+                            frozen=item.frozen,
+                            moves_when_restored=self._moves_when_restored(item),
+                        )
+                        for item in conflict.depends_on
+                    ],
+                )
+                for conflict in self._conflicts(batch, session)
+            ]
+
+    def restore_deleted_dependencies(
+        self, batch_uid: UUID, value: RestoreDeletedDependencies
+    ) -> ItemSelectResult:
+        """Restore the deleted items that search results of the batch in
+        conflict depend on, with the items that depend on them.
+
+        An item is moved into this batch when nothing in the project in its
+        own batch depends on it, as it is then in the project only for this
+        batch. A frozen item can not be restored in the batch it is frozen in,
+        so it is always moved, unfrozen and unlocked, and curated with this
+        batch. Any other item stays in its own batch, which still depends on
+        it. Restoring them resolves every search result that depends on them,
+        not only those named.
+
+        Only search results :py:meth:`conflicts` lists, and only before the
+        batch starts processing images.
+
+        Parameters
+        ----------
+        batch_uid: UUID
+            Batch the search results are of.
+        value: RestoreDeletedDependencies
+            The search results' items.
+
+        Returns
+        -------
+        ItemSelectResult
+            What restoring changed, or would change for a dry run, and what it
+            left deleted.
+        """
+        with self._database_service.get_session(commit=not value.dry_run) as session:
+            batch = self._database_service.get_batch(session, batch_uid)
+            self._schema_service.assert_can_change(batch, session)
+            depended_on = self._deleted_dependencies_of(batch, value.item_uids, session)
+            # Decided for all before any is moved or restored, as both change
+            # what depends on what in which batch.
+            to_move = [item for item in depended_on if self._moves_when_restored(item)]
+            for item in to_move:
+                self._move_into(item, batch)
+            outcome = self._restore_all(depended_on, session)
+            if value.dry_run:
+                result = self._selection_result(outcome, True, session)
+                session.rollback()
+                return result
+            touched = {item.uid: item for item in depended_on}
+            touched.update({step.item.uid: step.item for step in outcome.steps})
+            self._validate_touched(touched.values(), session, outcome.valid_before)
+            return self._selection_result(outcome, False, session)
+
+    def _deleted_dependencies_of(
+        self, batch: DatabaseBatch, item_uids: Sequence[UUID], session: Session
+    ) -> list[DatabaseItem]:
+        """The deleted items that the named search results of ``batch`` in
+        conflict depend on, each once.
+
+        Parameters
+        ----------
+        batch: DatabaseBatch
+            Batch the search results are of.
+        item_uids: Sequence[UUID]
+            The search results' items.
+        session: Session
+            Session to look in.
+
+        Returns
+        -------
+        list[DatabaseItem]
+            The deleted items.
+
+        Raises
+        ------
+        NotAllowedActionError
+            If the batch has started processing images, or an item is not one
+            of a search result in conflict.
+        """
+        if batch.status != BatchStatus.METADATA_SEARCH_COMPLETE:
+            raise NotAllowedActionError(
+                f"Cannot restore what search results of batch {batch.name} depend "
+                "on: it has started processing images."
+            )
+        conflicts = {
+            conflict.item.uid: conflict for conflict in self._conflicts(batch, session)
+        }
+        not_listed = [
+            str(item_uid) for item_uid in item_uids if item_uid not in conflicts
+        ]
+        if not_listed:
+            raise NotAllowedActionError(
+                f"Cannot restore what {', '.join(not_listed)} in batch {batch.name} "
+                "depend on: not search results of it in conflict."
+            )
+        depended_on = {
+            item.uid: item
+            for item_uid in item_uids
+            for item in conflicts[item_uid].depends_on
+        }
+        return list(depended_on.values())
+
+    def _move_into(self, item: DatabaseItem, batch: DatabaseBatch) -> None:
+        """Move a deleted item another batch depends on into ``batch``,
+        unfrozen and unlocked, to be restored and curated with it."""
+        self._logger.info(
+            f"Moving item {item.uid} {'frozen ' if item.frozen else ''}"
+            f"in batch {item.batch_uid} into batch {batch.uid}."
+        )
+        item.batch_uid = batch.uid
+        self._database_service.unfreeze_item(item)
+
+    def _restore_all(
+        self, items: Sequence[DatabaseItem], session: Session
+    ) -> CascadeOutcome:
+        """Restore each of ``items`` not already restored by an earlier one's
+        cascade, with what follows it.
+
+        Parameters
+        ----------
+        items: Sequence[DatabaseItem]
+            The items to restore.
+        session: Session
+            Session to use.
+
+        Returns
+        -------
+        CascadeOutcome
+            What every cascade changed, and what they left out.
+        """
+        steps: list[CascadeStep] = []
+        kept_out: dict[UUID, CascadeStep] = {}
+        valid_before: dict[UUID, bool] = {}
+        for item in items:
+            if item.selected:
+                continue
+            item_outcome = self._select_item(item, True, session)
+            steps.extend(item_outcome.steps)
+            for step in item_outcome.kept_out:
+                kept_out.setdefault(step.item.uid, step)
+            for uid, valid in item_outcome.valid_before.items():
+                valid_before.setdefault(uid, valid)
+        return CascadeOutcome(
+            steps=steps,
+            # One kept out of an earlier item's cascade can be restored after it.
+            kept_out=[step for step in kept_out.values() if not step.item.selected],
+            valid_before=valid_before,
+        )
+
+    def _conflicts(self, batch: DatabaseBatch, session: Session) -> list[Conflict]:
+        """The search results of ``batch`` whose items in the project depend
+        on items deleted in other batches, by what they were searched for.
+
+        An item of the batch that depends on deleted items that no search
+        result depends on is listed on its own, the highest such item for
+        what is under it, so that every deleted item depended on is listed."""
+        deleted = sorted(
+            self._database_service.get_deleted_items_depended_on(
+                session,
+                batch,
+                self._schema_service.root_of(batch.project, session).items.values(),
+            ),
+            key=lambda item: (str(item.schema_uid), item.identifier),
+        )
+        search_items = self._database_service.get_metadata_search_items_in_batch(
+            session, batch.uid
+        )
+        searched_for = {
+            search_item.item_uid: search_item.identifier
+            for search_item in search_items
+            if search_item.item_uid is not None
+        }
+        dependents: dict[UUID, DatabaseItem] = {}
+        depends_on: dict[UUID, list[DatabaseItem]] = {}
+        for item in deleted:
+            for below in self._selected_below_in_batch(item, batch):
+                dependents[below.uid] = below
+                depends_on.setdefault(below.uid, []).append(item)
+        conflicts = [
+            Conflict(searched_for[uid], dependents[uid], depends_on[uid])
+            for uid in depends_on
+            if uid in searched_for
+        ]
+        with_search_result = {
+            item.uid for conflict in conflicts for item in conflict.depends_on
+        }
+        without = [
+            uid
+            for uid, items in depends_on.items()
+            if uid not in searched_for
+            and any(item.uid not in with_search_result for item in items)
+        ]
+        below_without = {
+            uid: {
+                below.uid
+                for below in self._selected_below_in_batch(dependents[uid], batch)
+            }
+            for uid in without
+        }
+        for uid in without:
+            if any(uid in below_without[other] for other in without if other != uid):
+                continue
+            conflicts.append(
+                Conflict(
+                    dependents[uid].identifier,
+                    dependents[uid],
+                    depends_on[uid],
+                    search_result=False,
+                )
+            )
+        return sorted(
+            conflicts,
+            key=lambda conflict: (not conflict.search_result, conflict.identifier),
+        )
+
+    def _moves_when_restored(self, item: DatabaseItem) -> bool:
+        """Whether a deleted item another batch depends on is moved into
+        that batch when restored for it: when it is frozen, or when nothing in
+        the project in its own batch depends on it."""
+        return item.frozen or not self._selected_below_in_batch(item, item.batch)
+
+    def _selected_below_in_batch(
+        self, item: DatabaseItem, batch: DatabaseBatch
+    ) -> list[DatabaseItem]:
+        """The items of ``batch`` in the project below ``item``, directly or
+        through other items, each once.
+
+        Found through what is below it in any batch, so that an item of the
+        batch under one of another batch under ``item`` is found too.
+
+        Parameters
+        ----------
+        item: DatabaseItem
+            The item to look below.
+        batch: DatabaseBatch
+            The batch the items are of.
+
+        Returns
+        -------
+        list[DatabaseItem]
+            The items.
+        """
+        return [
+            below
+            for below in self._database_service.walk_item_descendants(item)
+            if below.uid != item.uid and below.batch_uid == batch.uid and below.selected
+        ]
 
     def selection_trees(
         self, item_uids: Sequence[UUID], select: bool

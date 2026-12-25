@@ -1,18 +1,17 @@
-"""Tests for what is out of a batch being locked as it processes images.
+"""Tests for what is out of a batch being frozen as it processes images.
 
 Against a real SQLite database, with validation saying every batch is valid,
-since what is tested is which items end up locked, not whether a batch may be.
+since what is tested is which items end up frozen and locked, not whether a
+batch may be.
 """
 
 import datetime
-from collections.abc import Callable
 from uuid import UUID, uuid4
 
 import pytest
 from decoy import Decoy, matchers
 from slidetap_example import ExampleSchema
 
-from slidetap.application_policy import ApplicationPolicy
 from slidetap.model import (
     BatchCreate,
     BatchStatus,
@@ -21,21 +20,7 @@ from slidetap.model import (
     Project,
     Sample,
 )
-from slidetap.services import (
-    BatchService,
-    DatabaseService,
-    ReviewService,
-    SchemaService,
-    ValidationService,
-    VerificationService,
-)
-
-
-@pytest.fixture()
-def schema_service(
-    schema: ExampleSchema, schema_service_of: Callable[..., SchemaService]
-) -> SchemaService:
-    return schema_service_of(schema)
+from slidetap.services import BatchService, DatabaseService, ValidationService
 
 
 @pytest.fixture()
@@ -45,25 +30,6 @@ def validation_service(decoy: Decoy) -> ValidationService:
         validation_service.get_validation_for_batch(matchers.Anything())
     ).then_return(BatchValidation(valid=True, uid=uuid4(), non_valid_items=[]))
     return validation_service
-
-
-@pytest.fixture()
-def batch_service(
-    schema_service: SchemaService,
-    stored_database_service: DatabaseService,
-    validation_service: ValidationService,
-) -> BatchService:
-    review_service = ReviewService(
-        schema_service, validation_service, stored_database_service
-    )
-    return BatchService(
-        schema_service,
-        validation_service,
-        stored_database_service,
-        review_service,
-        VerificationService(schema_service, stored_database_service, review_service),
-        application_policy=ApplicationPolicy(),
-    )
 
 
 @pytest.fixture()
@@ -123,9 +89,20 @@ def _locked(
         }
 
 
+def _frozen(
+    stored_database_service: DatabaseService, patients: dict[str, UUID]
+) -> set[str]:
+    with stored_database_service.get_session() as session:
+        return {
+            identifier
+            for identifier, uid in patients.items()
+            if stored_database_service.get_item(session, uid).frozen
+        }
+
+
 @pytest.mark.unittest
 class TestFreezeRemoved:
-    def test_what_is_out_of_the_project_is_locked_and_kept(
+    def test_what_is_out_of_the_project_is_frozen_and_kept(
         self,
         batch_service: BatchService,
         stored_database_service: DatabaseService,
@@ -144,26 +121,24 @@ class TestFreezeRemoved:
         # Assert
         assert frozen == 1
         assert _locked(stored_database_service, patients) == {"removed"}
-        with stored_database_service.get_session() as session:
-            assert (
-                stored_database_service.get_optional_item(session, patients["removed"])
-                is not None
-            )
+        assert _frozen(stored_database_service, patients) == {"removed"}
 
-    def test_reopening_the_batch_leaves_what_is_out_locked(
+    def test_reopening_the_batch_leaves_only_what_is_frozen_locked(
         self,
         batch_service: BatchService,
         stored_database_service: DatabaseService,
         patients: dict[str, UUID],
         batch_uid: UUID,
     ):
-        """A reopened batch is still past processing images, so what was out
-        then can still not be put back."""
+        """A reopened batch is still past processing images, so what was frozen
+        then stays locked. The patient taken out after freezing is locked with
+        the batch, but not frozen, so reopening the batch unlocks it."""
         # Arrange
         with stored_database_service.get_session() as session:
             batch_service.freeze_removed(
                 stored_database_service.get_batch(session, batch_uid), session
             )
+            stored_database_service.get_item(session, patients["kept"]).selected = False
             session.commit()
         batch_service.set_as_locked(batch_uid)
         assert _locked(stored_database_service, patients) == {"kept", "removed"}
@@ -173,3 +148,4 @@ class TestFreezeRemoved:
 
         # Assert
         assert _locked(stored_database_service, patients) == {"removed"}
+        assert _frozen(stored_database_service, patients) == {"removed"}

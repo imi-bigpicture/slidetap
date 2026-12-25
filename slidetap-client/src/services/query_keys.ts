@@ -88,6 +88,8 @@ export const queryKeys = {
       [...queryKeys.batch.detail(batchUid), 'storing'] as const,
     verification: (batchUid: string) =>
       [...queryKeys.batch.detail(batchUid), 'verification'] as const,
+    conflicts: (batchUid: string) =>
+      [...queryKeys.batch.detail(batchUid), 'conflicts'] as const,
   },
 
   // Datasets

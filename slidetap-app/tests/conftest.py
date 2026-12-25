@@ -25,6 +25,7 @@ from decoy import Decoy
 from slidetap_example import ExampleSchema
 from sqlalchemy import URL, Engine, create_engine, make_url, text
 
+from slidetap.application_policy import ApplicationPolicy
 from slidetap.config import DatabaseConfig
 from slidetap.database import Base
 from slidetap.external_interfaces import (
@@ -50,7 +51,14 @@ from slidetap.model import (
     RootSchemaIndex,
     UnresolvedAttributeMigration,
 )
-from slidetap.services import DatabaseService, SchemaService
+from slidetap.services import (
+    BatchService,
+    DatabaseService,
+    ReviewService,
+    SchemaService,
+    ValidationService,
+    VerificationService,
+)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -414,6 +422,43 @@ def stored_database_service(database_uri: str) -> DatabaseService:
     which are Decoy mocks: a test that asks for this one gets a real database.
     """
     return DatabaseService(DatabaseConfig(database_uri, False))
+
+
+@pytest.fixture()
+def validation_service(
+    schema: RootSchema,
+    schema_service_of: Callable[..., SchemaService],
+    stored_database_service: DatabaseService,
+) -> ValidationService:
+    """A ValidationService of ``schema`` against the throwaway database."""
+    return ValidationService(
+        schema_service_of(schema),
+        stored_database_service,
+        application_policy=ApplicationPolicy(),
+    )
+
+
+@pytest.fixture()
+def batch_service(
+    schema: RootSchema,
+    schema_service_of: Callable[..., SchemaService],
+    stored_database_service: DatabaseService,
+    validation_service: ValidationService,
+) -> BatchService:
+    """A BatchService of ``schema`` against the throwaway database, validating
+    with the ``validation_service`` fixture."""
+    schema_service = schema_service_of(schema)
+    review_service = ReviewService(
+        schema_service, validation_service, stored_database_service
+    )
+    return BatchService(
+        schema_service,
+        validation_service,
+        stored_database_service,
+        review_service,
+        VerificationService(schema_service, stored_database_service, review_service),
+        application_policy=ApplicationPolicy(),
+    )
 
 
 @pytest.fixture()

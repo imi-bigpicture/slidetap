@@ -34,7 +34,10 @@ from slidetap.model import (
     NotAllowedActionError,
     ProjectStatus,
 )
-from slidetap.model.batch_status import RUNNING_BATCH_STATUSES
+from slidetap.model.batch_status import (
+    IMAGES_STARTED_BATCH_STATUSES,
+    RUNNING_BATCH_STATUSES,
+)
 from slidetap.services.database_service import DatabaseService, ImagePaths
 from slidetap.services.review_service import ReviewService
 from slidetap.services.schema_service import SchemaService
@@ -323,6 +326,12 @@ class BatchService:
         it, so the item keeps whatever a curator did to it, and the batch it
         moved to keeps working either way.
 
+        Handed to a batch that has started processing images, with nothing
+        hanging under it in the project, it is frozen there, as
+        :py:meth:`freeze_removed` would have frozen it: out of the project,
+        and locked. Put back, it would be an item that batch never processes.
+        A search that finds it again asks about it as frozen.
+
         Returns
         -------
         int
@@ -345,7 +354,7 @@ class BatchService:
                     holders = self._held_by_other_batches(item, batch_uid)
                     if not holders:
                         continue
-                    item.batch_uid = self._batch_to_hand_over_to(session, holders)
+                    self._hand_over(item, holders, session)
                     moved += 1
             session.commit()
             if moved:
@@ -354,6 +363,62 @@ class BatchService:
                     "batches hanging off them."
                 )
             return moved
+
+    def _hand_over(
+        self, item: DatabaseItem, holders: set[DatabaseItem], session: Session
+    ) -> None:
+        """Hand ``item`` over to a batch of what hangs under it, freezing it
+        there if that batch can no longer process it.
+
+        Parameters
+        ----------
+        item: DatabaseItem
+            Item of the batch being searched again.
+        holders: set[DatabaseItem]
+            What hangs directly under it from other batches.
+        session: Session
+            Session to use. The caller commits.
+        """
+        receiving = self._database_service.get_batch(
+            session, self._batch_to_hand_over_to(session, holders)
+        )
+        item.batch_uid = receiving.uid
+        if self._freezes_on_hand_over(item, holders, receiving):
+            self._logger.info(
+                f"Freezing item {item.uid} handed to batch {receiving.uid}, "
+                "which has started processing images."
+            )
+            item.selected = False
+            self._database_service.freeze_item(item)
+
+    @staticmethod
+    def _freezes_on_hand_over(
+        item: DatabaseItem, holders: set[DatabaseItem], receiving: DatabaseBatch
+    ) -> bool:
+        """Whether ``item`` is frozen when handed to ``receiving``.
+
+        Only when ``receiving`` has started processing images, since a batch
+        that has not can still take it into the project, and only when nothing
+        under it is in the project, since what is keeps it there. An item
+        already frozen is left as it is.
+
+        Parameters
+        ----------
+        item: DatabaseItem
+            Item handed over.
+        holders: set[DatabaseItem]
+            What hangs directly under it from other batches.
+        receiving: DatabaseBatch
+            Batch it is handed to.
+
+        Returns
+        -------
+        bool
+            Whether to freeze it.
+        """
+        started_images = receiving.status in IMAGES_STARTED_BATCH_STATUSES
+        held_in_project = any(holder.selected for holder in holders)
+        return started_images and not held_in_project and not item.frozen
 
     def _held_by_other_batches(
         self,
@@ -827,9 +892,7 @@ class BatchService:
                 f"{batch.uid}, which it is exported with."
             )
             item.batch_uid = batch.uid
-            item.locked = True
-            for attribute in item.attributes:
-                attribute.locked = True
+            self._database_service.set_item_locked(item, True)
 
     def set_as_exporting(
         self,
@@ -1106,9 +1169,44 @@ class BatchService:
             session.commit()
             return batch.model
 
+    def assert_no_conflicts(self, batch: DatabaseBatch, session: Session) -> None:
+        """Refuse to start processing images for a batch whose items depend on
+        items deleted in other batches.
+
+        Only checked while the batch is searched and not yet processing
+        images, which is when the conflicts can be decided, on the Search page.
+        Once processing starts, what is deleted is frozen and the conflicts can
+        no longer be decided.
+
+        Parameters
+        ----------
+        batch: DatabaseBatch
+            Batch about to start processing images.
+        session: Session
+            Session to look in.
+
+        Raises
+        ------
+        NotAllowedActionError
+            If items of the batch depend on items deleted in other batches.
+        """
+        if batch.status != BatchStatus.METADATA_SEARCH_COMPLETE:
+            return
+        deleted = self._database_service.get_deleted_items_depended_on(
+            session,
+            batch,
+            self._schema_service.root_of(batch.project, session).items.values(),
+        )
+        if deleted:
+            raise NotAllowedActionError(
+                f"Cannot start processing images for batch {batch.name}: its items "
+                f"depend on {len(deleted)} items deleted in other batches. Restore "
+                "or delete the search results in conflict on the Search page first."
+            )
+
     def freeze_removed(self, batch: DatabaseBatch, session: Session) -> int:
-        """Lock every item taken out of the batch, so that it can no longer be
-        put back. Nothing is committed.
+        """Freeze every item taken out of the batch: mark it frozen and lock
+        it, so that it can no longer be put back. Nothing is committed.
 
         Done as the batch starts processing images. An image put back after
         that would be one that was never processed, so what is out of the
@@ -1118,14 +1216,14 @@ class BatchService:
         Parameters
         ----------
         batch: DatabaseBatch
-            Batch whose items taken out of the project are locked.
+            Batch whose items taken out of the project are frozen.
         session: Session
             Session to use. The caller commits.
 
         Returns
         -------
         int
-            How many items were locked.
+            How many items were frozen.
         """
         root = self._schema_service.root_of(batch.project, session)
         frozen = 0
@@ -1133,16 +1231,12 @@ class BatchService:
             for item in self._database_service.get_items(
                 session=session, schema=schema, batch=batch, selected=False
             ):
-                if item.locked:
+                if item.frozen:
                     continue
-                item.locked = True
-                for attribute in item.attributes:
-                    attribute.locked = True
+                self._database_service.freeze_item(item)
                 frozen += 1
         if frozen:
-            self._logger.info(
-                f"Locked {frozen} item(s) taken out of batch {batch.uid}."
-            )
+            self._logger.info(f"Froze {frozen} item(s) taken out of batch {batch.uid}.")
         return frozen
 
     def _lock_contents(
@@ -1150,9 +1244,11 @@ class BatchService:
     ) -> None:
         """Lock or unlock everything the batch holds, attributes included.
 
-        Unlocking leaves what is out of the project locked: it was locked when
-        the batch started processing images, see :py:meth:`freeze_removed`,
-        and a batch reopened is still past that. Nothing is committed.
+        Unlocking leaves frozen items locked: they were out of the project
+        when the batch started processing images, see
+        :py:meth:`freeze_removed`, and a batch reopened is still past that.
+        What was taken out after that is unlocked with the rest. Nothing is
+        committed.
 
         Parameters
         ----------
@@ -1172,11 +1268,9 @@ class BatchService:
             )
         )
         for item in items:
-            if not locked and not item.selected:
+            if not locked and item.frozen:
                 continue
-            item.locked = locked
-            for attribute in item.attributes:
-                attribute.locked = locked
+            self._database_service.set_item_locked(item, locked)
 
     def set_as_deleting(
         self,

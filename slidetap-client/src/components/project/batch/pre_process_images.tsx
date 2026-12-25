@@ -12,13 +12,13 @@
 //    See the License for the specific language governing permissions and
 //    limitations under the License.
 
-import { Stack } from '@mui/material'
 import Button from '@mui/material/Button'
 import Grid from '@mui/material/Grid'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import React from 'react'
 import { ImageTable } from 'src/components/table/image_table'
 import { useError } from 'src/contexts/error/error_context'
+import { useBatchConflicts } from 'src/hooks/use_batch_conflicts'
 import { Action } from 'src/models/action'
 import { Batch } from 'src/models/batch'
 import { BatchStatus } from 'src/models/batch_status'
@@ -30,6 +30,7 @@ import itemApi from 'src/services/api/item_api'
 import { queryKeys } from 'src/services/query_keys'
 import { useProjectActions } from '../../../contexts/project_actions/project_actions_context'
 import { useSchemaContext } from '../../../contexts/schema/schema_context'
+import ConflictsAlert from './conflicts_alert'
 import RemovedItemsDialog from './removed_items_dialog'
 
 interface PreProcessImagesProps {
@@ -42,7 +43,11 @@ function PreProcessImages({
   batch,
 }: PreProcessImagesProps): React.ReactElement {
   return (
-    <Grid container spacing={1} sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}>
+    <Grid
+      container
+      spacing={1}
+      sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}
+    >
       {batch.status === BatchStatus.METADATA_SEARCH_COMPLETE ? (
         <StartPreProcessImages project={project} batch={batch} />
       ) : (
@@ -78,6 +83,11 @@ function StartPreProcessImages({
     },
   })
 
+  // Refused by the server until they are decided: once pre-processing starts,
+  // a frozen item can no longer be moved into this batch. Start is not shown
+  // until then, as what blocks it is listed in its place.
+  const conflicts = useBatchConflicts(batch)
+
   const handleStartPreProcessingImages = (): void => {
     setStarting(true)
     startProjectMutation.mutate(batch.uid)
@@ -85,25 +95,37 @@ function StartPreProcessImages({
 
   // TODO add count of items in project
   return (
-    <Grid size={{ xs: 4 }}>
-      <Stack spacing={1}>
-        <Button
-          disabled={starting || !canProcessImages}
-          onClick={() => setConfirmOpen(true)}
-        >
-          Pre-process
-        </Button>
-      </Stack>
-      {confirmOpen && (
-        <RemovedItemsDialog
-          project={project}
-          batch={batch}
-          step="Pre-process"
-          onConfirm={handleStartPreProcessingImages}
-          onClose={() => setConfirmOpen(false)}
-        />
+    <>
+      {conflicts.length === 0 && (
+        <Grid size={{ xs: 4 }}>
+          <Button
+            disabled={starting || !canProcessImages}
+            onClick={() => setConfirmOpen(true)}
+          >
+            Pre-process
+          </Button>
+          {confirmOpen && (
+            <RemovedItemsDialog
+              project={project}
+              batch={batch}
+              step="Pre-process"
+              onConfirm={handleStartPreProcessingImages}
+              onClose={() => setConfirmOpen(false)}
+            />
+          )}
+        </Grid>
       )}
-    </Grid>
+      {conflicts.length > 0 && (
+        <Grid size={{ xs: 12 }}>
+          <ConflictsAlert
+            batch={batch}
+            conflicts={conflicts}
+            step="Pre-process"
+            canDecide={canProcessImages}
+          />
+        </Grid>
+      )}
+    </>
   )
 }
 

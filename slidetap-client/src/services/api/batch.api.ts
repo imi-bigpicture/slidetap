@@ -14,6 +14,11 @@
 
 import type { Batch, BatchCreate, BatchStoringProgress } from 'src/models/batch'
 import type { BatchStatus } from 'src/models/batch_status'
+import type {
+  ItemSelectResult,
+  ConflictedSearchResult,
+  RestoreDeletedDependencies,
+} from 'src/models/item_select'
 import { BatchValidation } from 'src/models/validation'
 import type {
   BatchVerification,
@@ -97,6 +102,27 @@ const batchApi = {
   reopen: async (batchUid: string) => {
     const response = await post(`batches/batch/${batchUid}/reopen`)
     return await parseJsonResponse<Batch>(response)
+  },
+
+  /** Search results of the batch whose items depend on items deleted in
+   * other batches. */
+  getConflicts: async (batchUid: string) => {
+    const response = await get(`batches/batch/${batchUid}/conflicts`)
+    return await parseJsonResponse<ConflictedSearchResult[]>(response)
+  },
+
+  /** Restore the deleted items that search results of the batch depend on,
+   * with the items that depend on them. Frozen items restored are moved into
+   * the batch. */
+  restoreDeletedDependencies: async (
+    batchUid: string,
+    value: RestoreDeletedDependencies,
+  ) => {
+    const response = await post(
+      `batches/batch/${batchUid}/conflicts/restore-dependencies`,
+      value,
+    )
+    return await parseJsonResponse<ItemSelectResult>(response)
   },
 
   /** Store the images of a locked batch into its own bundle. Also resumes

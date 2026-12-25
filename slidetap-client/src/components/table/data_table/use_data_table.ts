@@ -200,8 +200,12 @@ export function useDataTable<T extends RowData>(
     // On for the table whenever the caller asked for it, and refused row by
     // row while the rows are blanks. Turning it off wholesale would take the
     // checkbox column away with it, and every other column would step across
-    // by its width the moment the first page landed.
-    enableRowSelection: selection === undefined ? false : () => !showSkeletons,
+    // by its width the moment the first page landed. A row the caller says
+    // can not be ticked is refused the same way.
+    enableRowSelection:
+      selection === undefined
+        ? false
+        : (row) => !showSkeletons && (selection.canSelect?.(row.original) ?? true),
     state: { columnFilters: filters, sorting, pagination, rowSelection },
     onColumnFiltersChange: applyFilters,
     onSortingChange: applySorting,

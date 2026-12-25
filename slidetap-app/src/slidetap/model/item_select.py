@@ -111,7 +111,7 @@ class ItemSelectResult(CamelCaseBaseModel):
     kept_out: list[SelectionChange] = Field(default_factory=list)
     """Items the cascade would have brought back but left out, because a
     curator had taken them out by name and overriding that was not asked
-    for."""
+    for, or because they are frozen."""
     left_invalid: list[SelectionChange] = Field(default_factory=list)
     """Items in the project after the change whose relations are not
     satisfied, among those that changed and what they are related to. Each is
@@ -158,3 +158,48 @@ class SelectionTree(CamelCaseBaseModel):
     select: bool
     up: list[SelectionTreeNode] = Field(default_factory=list)
     down: list[SelectionTreeNode] = Field(default_factory=list)
+
+
+class DeletedItemInOtherBatch(CamelCaseBaseModel):
+    """An item deleted in another batch that items of a batch depend on."""
+
+    uid: UUID
+    identifier: str
+    pseudonym: str | None = None
+    schema_uid: UUID
+    item_value_type: ItemValueType
+    batch_uid: UUID
+    """The batch the item is in."""
+    batch_name: str
+    frozen: bool
+    """Whether the item is frozen in its batch."""
+    moves_when_restored: bool = False
+    """Whether restoring the item moves it into the batch whose items depend
+    on it."""
+
+
+class ConflictedSearchResult(CamelCaseBaseModel):
+    """A search result of a batch whose items depend on items deleted in other
+    batches."""
+
+    identifier: str
+    """The search result's identifier, or the item's where it is not a search
+    result."""
+    item_uid: UUID
+    """The item found for the search result."""
+    search_result: bool = True
+    """Whether it is a search result, or an item of the batch under none of
+    them."""
+    depends_on: list[DeletedItemInOtherBatch]
+    """The deleted items the item depends on, directly or through other
+    items."""
+
+
+class RestoreDeletedDependencies(CamelCaseBaseModel):
+    """Restoring the deleted items that search results of a batch depend
+    on."""
+
+    item_uids: list[UUID]
+    """The items found for the search results."""
+    dry_run: bool = False
+    """Work out what would change and report it, changing nothing."""

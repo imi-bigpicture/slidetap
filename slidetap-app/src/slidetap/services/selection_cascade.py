@@ -39,9 +39,11 @@ the relation allows describes the data; an image whose every slide is out of
 the project is not data anyone asked for. Selecting such an item likewise
 brings back what it hangs under when none of it is in.
 
-What is out of the project and locked stays out. It was taken out before its
-batch processed images, and an image brought back then would be one that was
-never processed. A selection that would bring it back leaves it out instead.
+What is frozen stays out. It was taken out before its batch processed images,
+and an image brought back then would be one that was never processed. A
+selection that would bring it back leaves it out instead. What is out and
+locked only because its batch is locked is not left out: the selection
+reaches it and is refused.
 
 What the cascade does not do is keep the project valid. A selection that
 leaves an item short of what its schema asks is allowed, and the item is
@@ -192,8 +194,8 @@ class SelectionCascade:
         """Put an item into the project with everything it cannot be in
         without, as far as the scope reaches. Returns what was selected, the
         item first, in the order it happened, and what it left out: what a
-        curator had taken out by name, and what is out and locked, which no
-        scope brings back. Nothing is committed.
+        curator had taken out by name, and what is frozen, which no scope
+        brings back. Nothing is committed.
 
         Asking for an item by name clears its mark, whether or not it was out;
         what the cascade brings back keeps its mark unless the scope says to
@@ -208,9 +210,9 @@ class SelectionCascade:
             current = step.item
             if current.selected:
                 continue
-            if current.locked:
-                # Out of the project and locked: taken out before its batch
-                # processed images, and kept out for good, whatever the scope.
+            if current.frozen:
+                # Taken out before its batch processed images, and kept out
+                # for good, whatever the scope.
                 kept_out.setdefault(current.uid, step)
                 continue
             if current.curator_excluded:

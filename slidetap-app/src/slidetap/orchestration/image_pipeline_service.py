@@ -141,7 +141,9 @@ class ImagePipelineService:
     def pre_process_batch(self, batch_uid: UUID) -> Batch | None:
         """Pre-process a batch.
 
-        What is out of the project is locked first, so that it stays out, see
+        Refused while items of the batch depend on items deleted in other
+        batches, see :py:meth:`BatchService.assert_no_conflicts`. What is out
+        of the project is locked first, so that it stays out, see
         :py:meth:`BatchService.freeze_removed`. An image whose task cannot be
         queued is set as failed to download, to be retried as any image that
         failed is. The batch is finished once no image is on its way, which for
@@ -155,6 +157,7 @@ class ImagePipelineService:
                 return None
             self._schema_service.assert_can_change(database_batch, session)
             root = self._schema_service.root_of(database_batch.project, session)
+            self._batch_service.assert_no_conflicts(database_batch, session)
             self._batch_service.freeze_removed(database_batch, session)
             batch = self._batch_service.set_as_pre_processing(database_batch, session)
             session.commit()
@@ -175,16 +178,18 @@ class ImagePipelineService:
     def export(self, batch_uid: UUID) -> Batch | None:
         """Post-process a batch (export).
 
-        What was taken out of the project since pre-processing is locked first,
-        as pre-processing does. An image whose task cannot be queued is set as
-        failed to post-process, to be retried as any image that failed is. The
-        batch is finished once no image is on its way, which for a batch
-        without images is at once.
+        Refused, as pre-processing is, while items of the batch depend on items
+        deleted in other batches. What was taken out of the project since
+        pre-processing is locked first, as pre-processing does. An image whose
+        task cannot be queued is set as failed to post-process, to be retried
+        as any image that failed is. The batch is finished once no image is on
+        its way, which for a batch without images is at once.
         """
         with self._database_service.get_session() as session:
             database_batch = self._database_service.get_batch(session, batch_uid)
             self._schema_service.assert_can_change(database_batch, session)
             root = self._schema_service.root_of(database_batch.project, session)
+            self._batch_service.assert_no_conflicts(database_batch, session)
             self._batch_service.freeze_removed(database_batch, session)
             batch = self._batch_service.set_as_post_processing(
                 database_batch, False, session

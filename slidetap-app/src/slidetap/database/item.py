@@ -157,6 +157,10 @@ class DatabaseItem(Base, Generic[ItemType]):
         Enum(ItemValueType), index=True
     )
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """The item was out of the project when its batch started processing
+    images. It is locked, and stays out and locked, also when the batch is
+    reopened."""
     review_status: Mapped[ReviewStatus] = mapped_column(
         Enum(ReviewStatus),
         default=ReviewStatus.NOT_REVIEWED,

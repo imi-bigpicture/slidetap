@@ -27,10 +27,17 @@ import {
   MetadataImportStatusStrings,
 } from 'src/models/metadata_import_status'
 import type { MetadataSearchItem } from 'src/models/metadata_search_item'
+import type { ConflictedSearchResult } from 'src/models/item_select'
+import { getDisplayIdentifier } from 'src/models/pseudonym'
+import { usePseudonym } from 'src/contexts/pseudonym/pseudonym_context'
 import metadataSearchApi from 'src/services/api/metadata_search_api'
 
 interface MetadataSearchItemsTableProps {
   batchUid: string
+  /** The search results that depend on items deleted in other batches, each
+   * shown with the items it depends on. */
+  conflicts?: ConflictedSearchResult[]
+  onShowConflicts?: () => void
 }
 
 export const SEARCH_ITEMS_QUERY_KEY = (batchUid: string) =>
@@ -40,8 +47,19 @@ const SUPPORTS_RETRY_QUERY_KEY = ['metadataSearchSupportsRetry'] as const
 
 function MetadataSearchItemsTable({
   batchUid,
+  conflicts,
+  onShowConflicts,
 }: MetadataSearchItemsTableProps): ReactElement {
   const queryClient = useQueryClient()
+  const { pseudonymMode } = usePseudonym()
+
+  // Each search result, as it was searched for, with the items it depends on
+  // that are deleted in other batches.
+  const conflictsBySearchResult = useMemo(
+    () =>
+      new Map((conflicts ?? []).map((conflict) => [conflict.identifier, conflict.dependsOn])),
+    [conflicts],
+  )
 
   const supportsRetryQuery = useQuery({
     queryKey: SUPPORTS_RETRY_QUERY_KEY,
@@ -123,6 +141,33 @@ function MetadataSearchItemsTable({
         },
       },
       {
+        id: 'conflicts',
+        header: 'Conflicts',
+        filter: { variant: 'text' },
+        accessorFn: (item) =>
+          (conflictsBySearchResult.get(item.identifier) ?? [])
+            .map((conflict) => getDisplayIdentifier(conflict, pseudonymMode))
+            .join(', '),
+        Cell: ({ row }) => (
+          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+            {(conflictsBySearchResult.get(row.identifier) ?? []).map((conflict) => (
+              <Tooltip
+                key={conflict.uid}
+                title={`Depends on ${getDisplayIdentifier(conflict, pseudonymMode)}, deleted in batch ${conflict.batchName}${conflict.frozen ? ' and frozen' : ''}`}
+              >
+                <Chip
+                  size="small"
+                  color="warning"
+                  variant="outlined"
+                  label={getDisplayIdentifier(conflict, pseudonymMode)}
+                  onClick={onShowConflicts}
+                />
+              </Tooltip>
+            ))}
+          </Box>
+        ),
+      },
+      {
         id: 'message',
         filter: { variant: 'text' },
         header: 'Message',
@@ -146,7 +191,7 @@ function MetadataSearchItemsTable({
         },
       },
     ],
-    [],
+    [conflictsBySearchResult, pseudonymMode, onShowConflicts],
   )
 
   const table = useDataTable<MetadataSearchItem>({

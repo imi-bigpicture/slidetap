@@ -38,6 +38,11 @@ from slidetap.model import (
     NotFoundError,
     ProjectNotEditableError,
 )
+from slidetap.model.item_select import (
+    ConflictedSearchResult,
+    ItemSelectResult,
+    RestoreDeletedDependencies,
+)
 from slidetap.model.validation import BatchValidation
 from slidetap.model.verification import (
     BatchVerification,
@@ -55,6 +60,7 @@ from slidetap.orchestration import (
 )
 from slidetap.services import (
     BatchService,
+    ItemService,
     ValidationService,
     VerificationService,
 )
@@ -436,6 +442,64 @@ def reopen(
     except NotAllowedActionError as exception:
         raise HTTPException(
             status_code=HTTPStatus.BAD_REQUEST, detail=str(exception)
+        ) from exception
+
+
+@batch_router.get("/batch/{batch_uid}/conflicts")
+def get_conflicts(
+    batch_uid: UUID,
+    item_service: FromDishka[ItemService],
+) -> list[ConflictedSearchResult]:
+    """Search results of the batch whose items depend on items deleted in
+    other batches.
+
+    Parameters
+    ----------
+    batch_uid: UUID
+        Id of batch.
+
+    Returns
+    ----------
+    list[ConflictedSearchResult]
+        The search results, each with the deleted items it depends on.
+    """
+    return item_service.conflicts(batch_uid)
+
+
+@batch_router.post("/batch/{batch_uid}/conflicts/restore-dependencies")
+def restore_deleted_dependencies(
+    batch_uid: UUID,
+    value: RestoreDeletedDependencies,
+    item_service: FromDishka[ItemService],
+    logger: Logger,
+) -> ItemSelectResult:
+    """Restore the deleted items that search results of the batch depend on,
+    with the items that depend on them.
+
+    Parameters
+    ----------
+    batch_uid: UUID
+        Id of batch the search results are of.
+    value: RestoreDeletedDependencies
+        The search results' items.
+
+    Returns
+    ----------
+    ItemSelectResult
+        What restoring changed, or would change for a dry run.
+    """
+    logger.info(
+        f"Restoring what {len(value.item_uids)} conflicted search result(s) of "
+        f"batch {batch_uid} depend on{' (dry run)' if value.dry_run else ''}."
+    )
+    try:
+        return item_service.restore_deleted_dependencies(batch_uid, value)
+    except ProjectNotEditableError:
+        # Refused with 409, as on every endpoint.
+        raise
+    except NotAllowedActionError as exception:
+        raise HTTPException(
+            status_code=HTTPStatus.CONFLICT, detail=str(exception)
         ) from exception
 
 
