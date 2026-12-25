@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `task.queue_concurrency` and `task.pause_poll_interval` in `config.yaml` set the jobs each queue runs in parallel and how often workers check for pauses.
 - `BatchService.get_image_counts()`, `Scheduler.remapping_is_queued()` and `remapping_failed()`.
 - `OrchestrationProvider` gives the scheduler and the orchestration services to a container without `WebAppProvider`.
-- `GET /api/batches/batch/{uid}/conflicts` lists the search results of a batch that depend on items deleted in other batches, and `POST /api/batches/batch/{uid}/conflicts/restore-dependencies` (`RestoreDeletedDependencies`, with `dryRun`) restores those items. A restored item moves into the batch when it is frozen or nothing selected in its own batch depends on it. The client lists conflicts in a Conflicts tab on the search page and as a banner on the processing steps, where Delete opens Curate's delete dialog and Restore lists what will be restored and moved.
+- `GET /api/batches/batch/{uid}/conflicts` lists the search results of a batch that depend on items deleted in other batches, and `POST /api/batches/batch/{uid}/conflicts/restore-dependencies` (`RestoreDeletedDependencies`, with `dryRun`) restores those items. A restored item moves into the batch when it is frozen or nothing selected in its own batch depends on it. The client lists conflicts in a Conflicts tab on the search page, marks the search results in conflict, and shows them as a banner on the processing steps, where Delete opens Curate's delete dialog and Restore lists what will be restored and moved.
 - `Item.locked` tells whether an item can no longer be changed, and the client disables Restore on such items.
 - Starting pre-processing or post-processing first opens a dialog listing what is out of the batch, with links back to Curate.
 
@@ -31,8 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remapping a batch is checked and queued by the new `RemapService.remap_batch`, and starting and submitting a migration by the new `SchemaMigrationService`, which reverts the migration, or sets it back to being curated, if its task cannot be queued, rather than in the routers. A batch remap refused for its status says which statuses are remapped. `REMAPPABLE_BATCH_STATUSES` names the statuses a batch can be remapped in.
 - `ImagePipelineService`, `MetadataImportService`, `MetadataExportService` and `TaskQueueService` are in `slidetap.orchestration`, as the `slidetap` command uses them too. `slidetap.web.services` still gives them.
 - Pre-processing and post-processing a batch lock its de-selected items, instead of deleting them, and leave their images unprocessed. Such items are frozen (the new `item.frozen` column): reopening the batch keeps them locked, and a selection cascade leaves them out. A shared item handed back to a batch that has started processing images, with nothing selected under it, is frozen too.
-- Pre-processing, or export for a batch without pre-processing, is refused while the batch has conflicts. The client hides Start while a batch has conflicts or items that are not valid, and lists those items in a table with links to Curate.
+- Pre-processing a batch, or post-processing one that goes to it straight from search, is refused while the batch has conflicts. The client hides Start while a batch has conflicts or items that are not valid, and lists those items in a table with links to Curate.
 - Requires wsidicomizer 0.34, wsidicom 0.38.1 and opentile 0.29.
+- The example's `docker-compose.yml` runs Postgres 19. A database volume from Postgres 18 must be upgraded, such as by a dump and restore, before it starts.
 
 ## [0.4.0] - 2026-12-02
 
