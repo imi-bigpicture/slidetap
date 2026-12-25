@@ -37,38 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-12-02
 
-### Added
-
-- Item grouping: `ItemGroupingPolicy` (`RootSchema.item_grouping`) with `minimum_count` and an optional `close_count`, worked out by the `ItemGrouper` that `SchemaInterface.item_grouper_of()` gives for the root. `ItemGroupingService` and `GET /api/projects/project/{uid}/groups` (optional `batchUid`) give the groups smallest first, marking those too small and listing items in no group. The client shows them in a project and a batch section, as a list and a grid. Groups that are too small can be removed, tagging their items "Group too small". `TableRequest.uids` and the `uids` and `compact` props of `ItemTable` limit a table to given items.
-- `POST /api/items/move-attribute` takes `sourcePath` and `targetPath`, such as `["statement", "diagnoses", 2]`, instead of `attributeTag`. The value is swapped with the one at the target, or moved there if there is none, such as past the end of a list. Both paths must lead to the same attribute schema in the same kind of holder (`SchemaService.assert_paths_hold_same_kind()`). `AttributePath` reads and replaces values inside an attribute. In the overview, list entries get drag handles to swap or move them within and between items.
-- `ListAttributeSchema.unique_items`: a list with two equal entries is not valid. Codes are compared by scheme and code, text trimmed, measurements by value and unit, and unmapped values by their text. The client marks repeats and does not offer codes the list already has.
-- The client edits a list of codes as one row per code, each with the usual code lookup and mapping field. A list shows its description above its entries.
-- `SLIDETAP_DOWNLOAD` and `SLIDETAP_PROCESSING` set the download and processing folders apart from `SLIDETAP_STORAGE`. Unset, they are subfolders of it, as before.
-- `ImageImportInterface.pre_processes_separately`, True by default. When False, a batch goes from search straight to post-processing, and each image is downloaded and pre-processed in its post-processing task. Retries resume where they stopped, and a converted image's download is removed. `ApplicationPolicy` and `GET /api/application/policy` tell the client, which then hides the pre-processing step.
-- `ImageViewInterface`, given to `WebAppProvider` as `image_view_interface`, reads images for viewing. The default, `FileImageViewInterface`, reads the downloaded files. It is given an `ImageToView`, kept for `image_cache.image_seconds` (5 by default). A moved image is opened from where it now is, and one whose files are gone gives not found.
-- `slidetap-db snapshot create`, `list`, `restore` and `prune` take and restore snapshots of the database, kept in `SLIDETAP_SNAPSHOTS` or else in the `snapshots` folder of `SLIDETAP_STORAGE`. A Postgres database needs the Postgres client tools of the server's version. A restore is refused while other sessions are connected, unless `--force` ends them, and takes a snapshot of what it replaces first.
-
-### Changed
-
-- Requires wsidicomizer 0.33, wsidicom 0.38 and opentile 0.28, so libturbojpeg no longer needs to be installed.
-- Replacing a project's identifiers with pseudonyms also clears every item's external identifier. An image that is not converted can then no longer be viewed or downloaded from its source.
-
-### Fixed
-
-- A project whose export fails or is refused keeps the reason as `status_message`, which the Export page shows, as a batch does.
-- A batch whose images are pre-processed during post-processing can be started: its validation no longer counts image attributes that only processing reads.
-- A batch with an image that failed to download finishes post-processing once its other images are done.
-- The thumbnail of an image that failed to be stored is made from its converted files.
-- Drag handles show their own hand cursor, visible on both themes.
-- Codes two levels down, such as in a list inside an object, are mapped.
-- A mapping expression longer than 128 characters is stored. `mapping_item.expression` and `literal` are text, with a migration.
-- Editing one attribute in an object attribute keeps what was mapped of the others. The edit used to start from the imported value, so the other attributes showed unmapped from then on.
-- Storing moves a converted image whose metadata has not changed, instead of writing it again. Its digest is now taken the same way at conversion as at storing.
-- Locking a batch is refused while a selected sample lacks a parent its schema requires, such as a slide with no block. This is read from the links themselves, so a sample still marked valid after losing its parent is caught.
-- Resuming storing of a batch stores its images that failed to store again, without retrying each first. Resume storing is offered whenever no store of the batch is queued or running, also when images were set back by hand.
-
-## [0.4.0-rc.1] - 2026-10-26
-
 ### Breaking changes
 
 - `SchemaInterface.create()` is replaced by `root()`, the root of new projects, and `previous_roots()` gives the roots of earlier versions.
@@ -93,12 +61,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Item grouping: `ItemGroupingPolicy` (`RootSchema.item_grouping`) with `minimum_count` and an optional `close_count`, worked out by the `ItemGrouper` that `SchemaInterface.item_grouper_of()` gives for the root. `ItemGroupingService` and `GET /api/projects/project/{uid}/groups` (optional `batchUid`) give the groups smallest first, marking those too small and listing items in no group. The client shows them in a project and a batch section, as a list and a grid. Groups that are too small can be removed, tagging their items "Group too small". `TableRequest.uids` and the `uids` and `compact` props of `ItemTable` limit a table to given items.
+- `POST /api/items/move-attribute` takes `sourcePath` and `targetPath`, such as `["statement", "diagnoses", 2]`, instead of `attributeTag`. The value is swapped with the one at the target, or moved there if there is none, such as past the end of a list. Both paths must lead to the same attribute schema in the same kind of holder (`SchemaService.assert_paths_hold_same_kind()`). `AttributePath` reads and replaces values inside an attribute. In the overview, list entries get drag handles to swap or move them within and between items.
+- `ListAttributeSchema.unique_items`: a list with two equal entries is not valid. Codes are compared by scheme and code, text trimmed, measurements by value and unit, and unmapped values by their text. The client marks repeats and does not offer codes the list already has.
+- The client edits a list of codes as one row per code, each with the usual code lookup and mapping field. A list shows its description above its entries.
+- `SLIDETAP_DOWNLOAD` and `SLIDETAP_PROCESSING` set the download and processing folders apart from `SLIDETAP_STORAGE`. Unset, they are subfolders of it, as before.
+- `ImageImportInterface.pre_processes_separately`, True by default. When False, a batch goes from search straight to post-processing, and each image is downloaded and pre-processed in its post-processing task. Retries resume where they stopped, and a converted image's download is removed. `ApplicationPolicy` and `GET /api/application/policy` tell the client, which then hides the pre-processing step.
+- `ImageViewInterface`, given to `WebAppProvider` as `image_view_interface`, reads images for viewing. The default, `FileImageViewInterface`, reads the downloaded files. It is given an `ImageToView`, kept for `image_cache.image_seconds` (5 by default). A moved image is opened from where it now is, and one whose files are gone gives not found.
+- `slidetap-db snapshot create`, `list`, `restore` and `prune` take and restore snapshots of the database, kept in `SLIDETAP_SNAPSHOTS` or else in the `snapshots` folder of `SLIDETAP_STORAGE`. A Postgres database needs the Postgres client tools of the server's version. A restore is refused while other sessions are connected, unless `--force` ends them, and takes a snapshot of what it replaces first.
 - `MetadataExportInterface.export_notices()`, what a curator should know about how an item is exported where it is exported otherwise than stored, as `ExportNotice`s of an `ExportNoticeKind` such as a case exported as several, and `GET /api/items/item/{item_uid}/export-notices`. The client shows them at the top of the item details and above the preview in the `export_preview` review panel.
 - The DICOM files of an image are named `0.dcm`, `1.dcm` and so on, in the order they are written, both at post-processing and when they are written again on storing, instead of after their SOP instance uid. The name is kept on the image, and a uid kept there would link every exported file back to the image whatever else of the link is cut.
 - Batch verification: a `VerificationPolicy` on the review unit of a root has review units drawn at random from a batch and passed or failed by hand on the Verify page. The Validate page is removed, and Verify is offered only for projects whose root declares a policy. A failed unit raises a review issue of the new `VERIFICATION` source, and blocks completing the batch until it passes again or is taken out of the project. Where the policy requires it, a batch is also completed only once at least the policy's minimum of units still in the project have been drawn, and every one of them decided on and not changed since. Each round records the seed it was drawn with, always picked at random by the server so that a draw cannot be steered, and the population it was drawn from. The draw dialog says why the policy suggests the size it does, and what completing the batch requires. Nothing can be edited on the Verify page: what is wrong is failed with a reason and fixed in review.
 - Items record when what they hold, or anything under them, last changed, kept on every flush whichever way the change was made.
 - An `export_preview` review panel, showing what the metadata export writes for a unit and everything connected to it, one tab per file, from the new `MetadataExportInterface.preview_export()` and `GET /api/items/item/{item_uid}/export-preview`. An interface that does not implement it previews the unit alone.
-
 - `DELETING` batch and project statuses, shown while a background task removes what they hold.
 - Deleting a batch asks for confirmation in the client and removes the downloaded and processed files of its images.
 - Export is refused, with the reason, for a project with a batch being deleted or a selected image that was never stored.
@@ -139,6 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Requires wsidicomizer 0.33, wsidicom 0.38 and opentile 0.28, so libturbojpeg no longer needs to be installed.
+- Replacing a project's identifiers with pseudonyms also clears every item's external identifier. An image that is not converted can then no longer be viewed or downloaded from its source.
 - The batch's Complete page is the Lock page, as what it does is lock a curated batch; "completed" is kept for a batch whose images are in the outbox. The Export page stores the images of the locked batches to the outbox (`POST /api/projects/project/{uid}/complete`), which the client never called, and offers submitting only once every batch is stored, showing for each batch how many of its images are stored and how many failed, from the new `GET /api/batches/batch/{uid}/storing`.
 - Batch and project deletion run as background tasks. `DELETE /api/batches/batch/{uid}` and `DELETE /api/projects/project/{uid}` mark the row as deleting, answer `{"status": "scheduled"}` and refuse with `409` while a worker holds the batch.
 - A batch that is locked, storing images or completed can no longer be deleted; a locked batch is reopened first.
@@ -159,6 +136,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A project whose export fails or is refused keeps the reason as `status_message`, which the Export page shows, as a batch does.
+- A batch whose images are pre-processed during post-processing can be started: its validation no longer counts image attributes that only processing reads.
+- A batch with an image that failed to download finishes post-processing once its other images are done.
+- The thumbnail of an image that failed to be stored is made from its converted files.
+- Drag handles show their own hand cursor, visible on both themes.
+- Codes two levels down, such as in a list inside an object, are mapped.
+- A mapping expression longer than 128 characters is stored. `mapping_item.expression` and `literal` are text, with a migration.
+- Editing one attribute in an object attribute keeps what was mapped of the others. The edit used to start from the imported value, so the other attributes showed unmapped from then on.
+- Storing moves a converted image whose metadata has not changed, instead of writing it again. Its digest is now taken the same way at conversion as at storing.
+- Locking a batch is refused while a selected sample lacks a parent its schema requires, such as a slide with no block. This is read from the links themselves, so a sample still marked valid after losing its parent is caught.
+- Resuming storing of a batch stores its images that failed to store again, without retrying each first. Resume storing is offered whenever no store of the batch is queued or running, also when images were set back by hand.
 - Storing an image whose metadata changed no longer fails where the storage folder is configured without a drive on Windows, such as `/mnt/c/...`.
 - Deleting a large batch no longer blocks the web server for the duration of the delete.
 - A batch delete that is interrupted no longer leaves a deleted batch behind with its items still selected in the dataset.
