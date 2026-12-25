@@ -21,17 +21,18 @@ case may or may not require; a macro image over blocks; a block that may
 come from more than one specimen.
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from uuid import UUID, uuid4
 
 import pytest
 from decoy import Decoy, matchers
+from sqlalchemy import select
 
-from slidetap.application_policy import ApplicationPolicy
 from slidetap.database import (
     DatabaseAnnotation,
     DatabaseImage,
     DatabaseItem,
+    DatabaseMetadataSearchItem,
     DatabaseObservation,
     DatabaseSample,
 )
@@ -39,14 +40,17 @@ from slidetap.model import (
     Cardinality,
     Dataset,
     ImageFormat,
+    MetadataImportStatus,
     NotAllowedActionError,
     Project,
 )
 from slidetap.model.batch import BatchCreate
+from slidetap.model.batch_status import BatchStatus
 from slidetap.model.item_select import (
     CascadeDirection,
     ItemBulkSelect,
     ItemSelect,
+    RestoreDeletedDependencies,
     SelectionChange,
     SelectionTree,
     SelectionTreeNode,
@@ -70,6 +74,7 @@ from slidetap.model.schema.project_schema import ProjectSchema
 from slidetap.model.schema.root_schema import RootSchema
 from slidetap.services import (
     AttributeService,
+    BatchService,
     DatabaseService,
     ItemService,
     MapperService,
@@ -315,19 +320,6 @@ def batch_uid(
         return stored_database_service.add_batch(
             session, BatchCreate(name="batch", project_uid=project.uid)
         ).uid
-
-
-@pytest.fixture()
-def validation_service(
-    stored_database_service: DatabaseService,
-    schema: RootSchema,
-    schema_service_of: Callable[..., SchemaService],
-) -> ValidationService:
-    return ValidationService(
-        schema_service_of(schema),
-        stored_database_service,
-        application_policy=ApplicationPolicy(),
-    )
 
 
 @pytest.fixture()
@@ -1007,6 +999,90 @@ class TestScope:
         }
 
 
+def _lock(
+    stored_database_service: DatabaseService,
+    hierarchy: dict[str, UUID],
+    name: str,
+    frozen: bool,
+) -> None:
+    """Lock an item, and mark it frozen if asked."""
+    with stored_database_service.get_session() as session:
+        item = stored_database_service.get_item(session, hierarchy[name])
+        item.locked = True
+        item.frozen = frozen
+        session.commit()
+
+
+@pytest.mark.unittest
+class TestFrozen:
+    def test_what_is_frozen_is_kept_out_even_against_curation(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+    ):
+        """The image went with its slide before the batch processed images. A
+        slide needs an image, but the one it has was never processed, so the
+        slide comes back short of it, however the curator asks."""
+        # Arrange
+        item_service.select(hierarchy["slide_1"], _request(False))
+        _lock(stored_database_service, hierarchy, "image_1", frozen=True)
+
+        # Act
+        result = item_service.select(
+            hierarchy["slide_1"], _request(True, override_curation=True)
+        )
+
+        # Assert
+        assert result is not None
+        assert "image_1" in _names(hierarchy, result.kept_out)
+        selected = _selected(stored_database_service, hierarchy)
+        assert "slide_1" in selected
+        assert "image_1" not in selected
+        assert "slide_1" in _names(hierarchy, result.left_invalid)
+
+    def test_what_is_frozen_can_not_be_put_back_by_name(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+    ):
+        # Arrange
+        item_service.select(hierarchy["slide_1"], _request(False))
+        _lock(stored_database_service, hierarchy, "image_1", frozen=True)
+        before = _selected(stored_database_service, hierarchy)
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            item_service.select(hierarchy["image_1"], _request(True))
+
+        # Assert
+        assert _selected(stored_database_service, hierarchy) == before
+
+    def test_what_is_out_and_only_locked_refuses_a_selection_reaching_it(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+    ):
+        """The image is locked because its batch is, not frozen. Bringing the
+        slide back would change it, so the selection is refused rather than
+        leaving it out."""
+        # Arrange
+        item_service.select(hierarchy["slide_1"], _request(False))
+        _lock(stored_database_service, hierarchy, "image_1", frozen=False)
+        before = _selected(stored_database_service, hierarchy)
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            item_service.select(
+                hierarchy["slide_1"], _request(True, override_curation=True)
+            )
+
+        # Assert
+        assert _selected(stored_database_service, hierarchy) == before
+
+
 @pytest.mark.unittest
 class TestDryRun:
     def test_a_dry_run_reports_what_the_request_would_do_and_changes_nothing(
@@ -1483,3 +1559,515 @@ class TestBulkSelectGuards:
         assert _selected(stored_database_service, hierarchy) == before
         with stored_database_service.get_session() as session:
             assert stored_database_service.get_item(session, other_uid).selected
+
+
+def _state(
+    stored_database_service: DatabaseService, hierarchy: dict[str, UUID], name: str
+) -> tuple[UUID | None, bool, bool, bool]:
+    """The batch of an item, and whether it is selected, frozen and locked."""
+    with stored_database_service.get_session() as session:
+        item = stored_database_service.get_item(session, hierarchy[name])
+        return item.batch_uid, item.selected, item.frozen, item.locked
+
+
+def _slide_uid(
+    stored_database_service: DatabaseService, later_batch_uid: UUID, identifier: str
+) -> UUID:
+    """The slide a later batch's search put under the block for a search
+    result."""
+    with stored_database_service.get_session() as session:
+        (slide,) = session.scalars(
+            select(DatabaseSample).where(
+                DatabaseSample.batch_uid == later_batch_uid,
+                DatabaseSample.identifier == identifier.lower(),
+            )
+        ).all()
+        return slide.uid
+
+
+def _is_selected(stored_database_service: DatabaseService, item_uid: UUID) -> bool:
+    with stored_database_service.get_session() as session:
+        return stored_database_service.get_item(session, item_uid).selected
+
+
+def _add_slide_under_block(
+    stored_database_service: DatabaseService,
+    dataset: Dataset,
+    hierarchy: dict[str, UUID],
+    batch_uid: UUID,
+    identifier: str,
+) -> UUID:
+    """Add a slide of ``batch_uid`` under the block, found by no search."""
+    with stored_database_service.get_session() as session:
+        block = stored_database_service.get_item(session, hierarchy["block"])
+        slide = DatabaseSample(
+            dataset.uid, batch_uid, Uids.slide, identifier, parents=block
+        )
+        session.add(slide)
+        session.commit()
+        return slide.uid
+
+
+ABOVE_THE_NEW_SLIDE = ("patient", "case", "specimen_1", "specimen_2", "block")
+
+
+@pytest.fixture()
+def freeze() -> bool:
+    """Whether what is deleted in the first batch is frozen."""
+    return False
+
+
+@pytest.fixture()
+def searched() -> Sequence[str]:
+    """The search results of the later batch."""
+    return ("SEARCHED-3",)
+
+
+@pytest.fixture()
+def later_batch_uid(
+    item_service: ItemService,
+    stored_database_service: DatabaseService,
+    dataset: Dataset,
+    project: Project,
+    hierarchy: dict[str, UUID],
+    freeze: bool,
+    searched: Sequence[str],
+) -> UUID:
+    """A later batch whose search put a slide under the block for each search
+    result, after the case was deleted in the first batch."""
+    item_service.select_item(hierarchy["case"], False)
+    with stored_database_service.get_session() as session:
+        if freeze:
+            for uid in hierarchy.values():
+                item = stored_database_service.get_item(session, uid)
+                if not item.selected:
+                    item.frozen = True
+                    item.locked = True
+        later = stored_database_service.add_batch(
+            session, BatchCreate(name="later", project_uid=project.uid)
+        )
+        later.status = BatchStatus.METADATA_SEARCH_COMPLETE
+        block = stored_database_service.get_item(session, hierarchy["block"])
+        for identifier in searched:
+            slide = DatabaseSample(
+                dataset.uid, later.uid, Uids.slide, identifier.lower(), parents=block
+            )
+            session.add(slide)
+            session.flush()
+            session.add(
+                DatabaseMetadataSearchItem(
+                    later.uid,
+                    identifier,
+                    Uids.slide,
+                    status=MetadataImportStatus.COMPLETE,
+                    item_uid=slide.uid,
+                )
+            )
+        session.commit()
+        return later.uid
+
+
+@pytest.fixture()
+def slide_3(stored_database_service: DatabaseService, later_batch_uid: UUID) -> UUID:
+    """The slide found for the search result SEARCHED-3."""
+    return _slide_uid(stored_database_service, later_batch_uid, "SEARCHED-3")
+
+
+@pytest.mark.unittest
+class TestConflicts:
+    """A later batch's search puts a new slide under the block of a case
+    deleted in the first batch."""
+
+    @pytest.mark.parametrize("freeze", [False, True])
+    def test_the_search_result_is_listed_with_the_deleted_items_it_depends_on(
+        self,
+        item_service: ItemService,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+        freeze: bool,
+    ):
+        # Arrange
+
+        # Act
+        conflicts = item_service.conflicts(later_batch_uid)
+
+        # Assert
+        assert [(conflict.identifier, conflict.item_uid) for conflict in conflicts] == [
+            ("SEARCHED-3", slide_3)
+        ]
+        (conflict,) = conflicts
+        assert {item.uid for item in conflict.depends_on} == {
+            hierarchy[name] for name in ABOVE_THE_NEW_SLIDE
+        }
+        assert {
+            (item.batch_uid, item.frozen, item.moves_when_restored)
+            for item in conflict.depends_on
+        } == {(batch_uid, freeze, True)}
+
+    def test_what_its_own_batch_still_depends_on_is_listed_as_staying(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        dataset: Dataset,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+    ):
+        """Such as a slide of the first batch under the block, still in the
+        project."""
+        # Arrange
+        _add_slide_under_block(
+            stored_database_service, dataset, hierarchy, batch_uid, "kept"
+        )
+
+        # Act
+        (conflict,) = item_service.conflicts(later_batch_uid)
+
+        # Assert
+        assert not any(item.moves_when_restored for item in conflict.depends_on)
+
+    def test_restored_what_only_it_depends_on_is_moved_into_its_batch(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+
+        # Act
+        item_service.restore_deleted_dependencies(
+            later_batch_uid, RestoreDeletedDependencies(item_uids=[slide_3])
+        )
+
+        # Assert
+        for name in ABOVE_THE_NEW_SLIDE:
+            assert _state(stored_database_service, hierarchy, name) == (
+                later_batch_uid,
+                True,
+                False,
+                False,
+            )
+        assert _is_selected(stored_database_service, slide_3)
+        assert item_service.conflicts(later_batch_uid) == []
+
+    def test_restored_what_its_own_batch_still_depends_on_stays_there(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        dataset: Dataset,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        """Such as a slide of the first batch under the block, still in the
+        project."""
+        # Arrange
+        _add_slide_under_block(
+            stored_database_service, dataset, hierarchy, batch_uid, "kept"
+        )
+
+        # Act
+        item_service.restore_deleted_dependencies(
+            later_batch_uid, RestoreDeletedDependencies(item_uids=[slide_3])
+        )
+
+        # Assert
+        for name in ABOVE_THE_NEW_SLIDE:
+            assert _state(stored_database_service, hierarchy, name) == (
+                batch_uid,
+                True,
+                False,
+                False,
+            )
+        assert item_service.conflicts(later_batch_uid) == []
+
+    @pytest.mark.parametrize("freeze", [False, True])
+    def test_deleted_the_search_result_is_deleted_and_what_it_depended_on_stays(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+        freeze: bool,
+    ):
+        # Arrange
+
+        # Act
+        item_service.select_item(slide_3, False)
+
+        # Assert
+        assert not _is_selected(stored_database_service, slide_3)
+        for name in ABOVE_THE_NEW_SLIDE:
+            assert _state(stored_database_service, hierarchy, name) == (
+                batch_uid,
+                False,
+                freeze,
+                freeze,
+            )
+        assert item_service.conflicts(later_batch_uid) == []
+
+    def test_deleting_the_last_search_result_lists_the_rest_until_it_is_deleted(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        dataset: Dataset,
+        hierarchy: dict[str, UUID],
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        """Such as an item of the batch under the deleted block that is no
+        search result's."""
+        # Arrange
+        unsearched = _add_slide_under_block(
+            stored_database_service, dataset, hierarchy, later_batch_uid, "unsearched"
+        )
+
+        # Act
+        item_service.select_item(slide_3, False)
+        listed = item_service.conflicts(later_batch_uid)
+        item_service.select_item(unsearched, False)
+
+        # Assert
+        assert [(conflict.item_uid, conflict.search_result) for conflict in listed] == [
+            (unsearched, False)
+        ]
+        assert item_service.conflicts(later_batch_uid) == []
+
+    def test_a_dry_run_reports_what_restoring_would_change_changing_nothing(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+        listed = item_service.conflicts(later_batch_uid)
+
+        # Act
+        result = item_service.restore_deleted_dependencies(
+            later_batch_uid,
+            RestoreDeletedDependencies(item_uids=[slide_3], dry_run=True),
+        )
+
+        # Assert
+        assert result.dry_run
+        assert {hierarchy[name] for name in ABOVE_THE_NEW_SLIDE} <= {
+            change.uid for change in result.changed
+        }
+        assert not _is_selected(stored_database_service, hierarchy["block"])
+        assert item_service.conflicts(later_batch_uid) == listed
+
+    def test_what_is_deleted_and_locked_but_not_frozen_is_not_listed(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        later_batch_uid: UUID,
+    ):
+        # Arrange
+        _lock(stored_database_service, hierarchy, "block", frozen=False)
+
+        # Act
+        (conflict,) = item_service.conflicts(later_batch_uid)
+
+        # Assert
+        depends_on = {item.uid for item in conflict.depends_on}
+        assert hierarchy["block"] not in depends_on
+        assert hierarchy["case"] in depends_on
+
+    def test_a_batch_processing_images_is_refused(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+        with stored_database_service.get_session() as session:
+            stored_database_service.get_batch(
+                session, later_batch_uid
+            ).status = BatchStatus.IMAGE_PRE_PROCESSING
+            session.commit()
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            item_service.restore_deleted_dependencies(
+                later_batch_uid, RestoreDeletedDependencies(item_uids=[slide_3])
+            )
+
+        # Assert
+        assert _state(stored_database_service, hierarchy, "block") == (
+            batch_uid,
+            False,
+            False,
+            False,
+        )
+
+    def test_what_is_not_a_search_result_in_conflict_is_refused(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+    ):
+        # Arrange
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            item_service.restore_deleted_dependencies(
+                later_batch_uid,
+                RestoreDeletedDependencies(item_uids=[hierarchy["block"]]),
+            )
+
+        # Assert
+        assert _state(stored_database_service, hierarchy, "block") == (
+            batch_uid,
+            False,
+            False,
+            False,
+        )
+
+
+@pytest.mark.unittest
+class TestFrozenConflicts:
+    """As :py:class:`TestConflicts`, with what is deleted in the first batch
+    frozen."""
+
+    @pytest.fixture()
+    def freeze(self) -> bool:
+        return True
+
+    def test_restored_they_are_moved_into_the_batch_and_restored(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        hierarchy: dict[str, UUID],
+        batch_uid: UUID,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        """What depends on them and is still frozen, the first batch's slides
+        and images, stays frozen there."""
+        # Arrange
+
+        # Act
+        result = item_service.restore_deleted_dependencies(
+            later_batch_uid, RestoreDeletedDependencies(item_uids=[slide_3])
+        )
+
+        # Assert
+        for name in ABOVE_THE_NEW_SLIDE:
+            assert _state(stored_database_service, hierarchy, name) == (
+                later_batch_uid,
+                True,
+                False,
+                False,
+            )
+        assert _state(stored_database_service, hierarchy, "slide_1") == (
+            batch_uid,
+            False,
+            True,
+            True,
+        )
+        assert hierarchy["slide_1"] not in {change.uid for change in result.changed}
+        assert item_service.conflicts(later_batch_uid) == []
+
+
+@pytest.mark.unittest
+class TestSharedConflicts:
+    """As :py:class:`TestConflicts`, with two search results of the later
+    batch under the same deleted block."""
+
+    @pytest.fixture()
+    def searched(self) -> Sequence[str]:
+        return ("SEARCHED-3", "SEARCHED-4")
+
+    def test_deleting_one_leaves_the_other_in_conflict(
+        self,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+        slide_4 = _slide_uid(stored_database_service, later_batch_uid, "SEARCHED-4")
+
+        # Act
+        item_service.select_item(slide_3, False)
+
+        # Assert
+        assert not _is_selected(stored_database_service, slide_3)
+        assert _is_selected(stored_database_service, slide_4)
+        assert [
+            conflict.identifier for conflict in item_service.conflicts(later_batch_uid)
+        ] == ["SEARCHED-4"]
+
+    def test_restoring_one_resolves_both(
+        self,
+        item_service: ItemService,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+
+        # Act
+        item_service.restore_deleted_dependencies(
+            later_batch_uid, RestoreDeletedDependencies(item_uids=[slide_3])
+        )
+
+        # Assert
+        assert item_service.conflicts(later_batch_uid) == []
+
+
+@pytest.mark.unittest
+class TestStartingWithConflicts:
+    def test_a_batch_in_conflict_is_refused(
+        self,
+        batch_service: BatchService,
+        stored_database_service: DatabaseService,
+        later_batch_uid: UUID,
+    ):
+        # Arrange
+        with stored_database_service.get_session() as session:
+            batch = stored_database_service.get_batch(session, later_batch_uid)
+
+            # Act
+            with pytest.raises(NotAllowedActionError):
+                batch_service.assert_no_conflicts(batch, session)
+
+        # Assert
+        # Raising is the outcome.
+
+    def test_a_batch_with_its_conflicts_decided_is_not_refused(
+        self,
+        batch_service: BatchService,
+        item_service: ItemService,
+        stored_database_service: DatabaseService,
+        later_batch_uid: UUID,
+        slide_3: UUID,
+    ):
+        # Arrange
+        item_service.select_item(slide_3, False)
+
+        # Act
+        with stored_database_service.get_session() as session:
+            batch = stored_database_service.get_batch(session, later_batch_uid)
+            try:
+                batch_service.assert_no_conflicts(batch, session)
+                refused = False
+            except NotAllowedActionError:
+                refused = True
+
+        # Assert
+        assert not refused

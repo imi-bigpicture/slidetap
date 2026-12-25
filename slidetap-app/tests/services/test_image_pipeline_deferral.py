@@ -31,6 +31,7 @@ from slidetap.database import (
     DatabaseDataset,
     DatabaseImage,
     DatabaseProject,
+    DatabaseSample,
 )
 from slidetap.external_interfaces import MetadataExportInterface
 from slidetap.model import (
@@ -198,6 +199,113 @@ class TestImagePipelineDeferral:
         # Assert
         assert batch is not None
         assert batch.status == BatchStatus.IMAGE_POST_PROCESSING_COMPLETE
+
+    @pytest.mark.parametrize(
+        ("status", "step", "queue"),
+        [
+            (
+                BatchStatus.METADATA_SEARCH_COMPLETE,
+                "pre_process_batch",
+                "pre_process_images",
+            ),
+            (
+                BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
+                "export",
+                "post_process_images",
+            ),
+        ],
+    )
+    def test_an_image_out_of_the_project_is_kept_locked_and_not_processed(
+        self,
+        decoy: Decoy,
+        stored_database_service: DatabaseService,
+        image_pipeline_service: ImagePipelineService,
+        scheduler: Scheduler,
+        schema: ExampleSchema,
+        status: BatchStatus,
+        step: str,
+        queue: str,
+    ):
+        # Arrange
+        stored = _add_batch(stored_database_service, schema, status)
+        kept = _add_image(
+            stored_database_service, schema, stored, ImageStatus.NOT_STARTED, "kept"
+        )
+        removed = _add_image(
+            stored_database_service, schema, stored, ImageStatus.NOT_STARTED, "removed"
+        )
+        with stored_database_service.get_session() as session:
+            stored_database_service.get_image(session, removed).selected = False
+            session.commit()
+
+        # Act
+        getattr(image_pipeline_service, step)(stored.batch_uid)
+
+        # Assert
+        decoy.verify(getattr(scheduler, queue)([kept]), times=1)
+        with stored_database_service.get_session() as session:
+            image = stored_database_service.get_image(session, removed)
+            assert image.locked
+            assert image.frozen
+            assert not stored_database_service.get_image(session, kept).locked
+
+    @pytest.mark.parametrize(
+        ("step", "queue"),
+        [
+            ("pre_process_batch", "pre_process_images"),
+            ("export", "post_process_images"),
+        ],
+    )
+    def test_a_batch_depending_on_an_item_deleted_in_another_batch_is_refused(
+        self,
+        decoy: Decoy,
+        stored_database_service: DatabaseService,
+        image_pipeline_service: ImagePipelineService,
+        scheduler: Scheduler,
+        schema: ExampleSchema,
+        step: str,
+        queue: str,
+    ):
+        """Export too, as a batch without pre-processing starts with it."""
+        # Arrange
+        stored = _add_batch(
+            stored_database_service, schema, BatchStatus.METADATA_SEARCH_COMPLETE
+        )
+        with stored_database_service.get_session() as session:
+            other = DatabaseBatch(
+                "other", stored.project_uid, datetime.datetime(2026, 10, 1)
+            )
+            session.add(other)
+            slide = DatabaseSample(
+                stored.dataset_uid,
+                other.uid,
+                schema.slide_schema_uid,
+                "slide",
+                selected=False,
+            )
+            session.add(slide)
+            session.add(
+                DatabaseImage(
+                    stored.dataset_uid,
+                    stored.batch_uid,
+                    schema.image_schema_uid,
+                    "image",
+                    ImageFormat.OTHER_WSI,
+                    samples=slide,
+                )
+            )
+            session.commit()
+
+        # Act
+        with pytest.raises(NotAllowedActionError):
+            getattr(image_pipeline_service, step)(stored.batch_uid)
+
+        # Assert
+        decoy.verify(getattr(scheduler, queue)(Anything()), times=0)
+        assert (
+            _batch_status(stored_database_service, stored.batch_uid)
+            == BatchStatus.METADATA_SEARCH_COMPLETE
+        )
 
     def test_an_image_that_cannot_be_queued_is_failed(
         self,

@@ -959,7 +959,9 @@ export default function DisplayItemDetails({
                   onClick: (event) => {
                     setSelectAnchor(event?.currentTarget ?? actionsNode)
                   },
-                  disabled: !canEdit || selectAnchor !== null,
+                  // A locked item is in or out for good: its batch is
+                  // locked, or it was out when the batch processed images.
+                  disabled: !canEdit || item.locked || selectAnchor !== null,
                 },
               ]
               // Review stays out of the overflow at every width: the panel is

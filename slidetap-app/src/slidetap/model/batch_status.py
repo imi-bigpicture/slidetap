@@ -100,3 +100,19 @@ REMAPPABLE_BATCH_STATUSES = frozenset(
 )
 """Statuses in which the mappers can be applied to a batch again: searched,
 pre-processed or processed, with no worker writing to it and nothing stored."""
+
+IMAGES_STARTED_BATCH_STATUSES = frozenset(
+    {
+        BatchStatus.IMAGE_PRE_PROCESSING,
+        BatchStatus.IMAGE_PRE_PROCESSING_COMPLETE,
+        BatchStatus.IMAGE_POST_PROCESSING,
+        BatchStatus.IMAGE_POST_PROCESSING_COMPLETE,
+        BatchStatus.LOCKED,
+        BatchStatus.IMAGE_STORING,
+        BatchStatus.COMPLETED,
+        BatchStatus.EXPORTING,
+        BatchStatus.EXPORTED,
+    }
+)
+"""Statuses of a batch that has started processing images, so that what is out
+of it is frozen. Not a failed batch, which can have failed before that."""

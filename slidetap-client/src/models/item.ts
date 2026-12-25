@@ -24,6 +24,9 @@ export interface Item {
   externalIdentifier: string | null
   pseudonym: string | null
   selected: boolean
+  /** Whether the item can no longer be changed: its batch is locked, or it was
+   * out of the project when its batch processed images, and stays out. */
+  locked: boolean
   /** Null where the item has not been validated yet. */
   valid: boolean | null
   /** Whether the only thing the item is short of is what the import has not

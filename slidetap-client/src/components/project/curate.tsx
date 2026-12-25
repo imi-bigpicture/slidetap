@@ -424,6 +424,9 @@ export default function Curate({
                         {
                           action: Action.RESTORE,
                           onAction: handleItemDeleteOrRestore,
+                          // Out of the project when the batch processed
+                          // images, and kept out for good.
+                          enabled: (item: Item): boolean => !item.locked,
                         },
                       ]
                     : []),

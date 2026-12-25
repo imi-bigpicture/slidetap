@@ -73,7 +73,8 @@ export interface SelectionChange {
 export interface ItemSelectResult {
   /** Every item whose selection flipped, the named item first. */
   changed: SelectionChange[]
-  /** What the cascade left out because a curator had taken it out by name. */
+  /** What the cascade left out because a curator had taken it out by name,
+   * or because it is frozen. */
   keptOut: SelectionChange[]
   /** Items in the project afterwards whose relations are not satisfied. */
   leftInvalid: SelectionChange[]
@@ -108,4 +109,45 @@ export interface SelectionTree {
   select: boolean
   up: SelectionTreeNode[]
   down: SelectionTreeNode[]
+}
+
+/** An item deleted in another batch that items of a batch depend on. */
+export interface DeletedItemInOtherBatch {
+  uid: string
+  identifier: string
+  pseudonym: string | null
+  schemaUid: string
+  itemValueType: ItemValueType
+  /** The batch the item is in. */
+  batchUid: string
+  batchName: string
+  /** Whether the item is frozen in its batch. */
+  frozen: boolean
+  /** Whether restoring the item moves it into the batch whose items depend
+   * on it. */
+  movesWhenRestored: boolean
+}
+
+/** A search result of a batch whose items depend on items deleted in other
+ * batches. */
+export interface ConflictedSearchResult {
+  /** The search result's identifier, or the item's where it is not a
+   * search result. */
+  identifier: string
+  /** The item found for the search result. */
+  itemUid: string
+  /** Whether it is a search result, or an item of the batch under none of
+   * them. */
+  searchResult: boolean
+  /** The deleted items the item depends on, directly or through other
+   * items. */
+  dependsOn: DeletedItemInOtherBatch[]
+}
+
+/** Restoring the deleted items that search results of a batch depend on. */
+export interface RestoreDeletedDependencies {
+  /** The items found for the search results. */
+  itemUids: string[]
+  /** Work out what would change and report it, changing nothing. */
+  dryRun?: boolean
 }

@@ -1299,6 +1299,78 @@ class DatabaseService:
         """
         return [*direct_parents(item), *cls.get_children(item)]
 
+    def get_deleted_items_depended_on(
+        self,
+        session: Session,
+        batch: DatabaseBatch,
+        schemas: Iterable[ItemSchema],
+    ) -> list[DatabaseItem]:
+        """Items of other batches that items of ``batch`` in the project depend
+        on, directly or through other items, and that are deleted, frozen or
+        not locked.
+
+        A search finds an item it already has by identifier and puts what it
+        finds under it, also when the item was deleted in the batch that first
+        found it. What is deleted only because its batch is locked is left out,
+        since nothing can be decided about it. Deleted items of the batch are
+        not counted: decided about, or deleted in Curate, nothing in the
+        project depends on them.
+
+        Parameters
+        ----------
+        session: Session
+            Session to look in.
+        batch: DatabaseBatch
+            Batch whose items are looked above.
+        schemas: Iterable[ItemSchema]
+            The item schemas of the batch's project.
+
+        Returns
+        -------
+        list[DatabaseItem]
+            The deleted items, each once.
+        """
+        level: list[DatabaseItem] = [
+            item
+            for schema in schemas
+            for item in self.get_items(session=session, schema=schema, batch=batch)
+            if item.selected
+        ]
+        visited = {item.uid for item in level}
+        found: dict[UUID, DatabaseItem] = {}
+        while level:
+            above: list[DatabaseItem] = []
+            for current in level:
+                for parent in self.get_parents(current):
+                    if parent.uid in visited:
+                        continue
+                    visited.add(parent.uid)
+                    above.append(parent)
+                    if not parent.selected and (parent.frozen or not parent.locked):
+                        found[parent.uid] = parent
+            level = above
+        return list(found.values())
+
+    @staticmethod
+    def set_item_locked(item: DatabaseItem, locked: bool) -> None:
+        """Lock or unlock ``item`` with its attributes."""
+        item.locked = locked
+        for attribute in item.attributes:
+            attribute.locked = locked
+
+    @classmethod
+    def freeze_item(cls, item: DatabaseItem) -> None:
+        """Mark ``item`` frozen, and lock it with its attributes."""
+        item.frozen = True
+        cls.set_item_locked(item, True)
+
+    @classmethod
+    def unfreeze_item(cls, item: DatabaseItem) -> None:
+        """Clear the frozen mark from ``item``, and unlock it with its
+        attributes."""
+        item.frozen = False
+        cls.set_item_locked(item, False)
+
     @staticmethod
     def get_parents(item: DatabaseItem) -> Iterable[DatabaseItem]:
         """Everything ``item`` hangs directly under, in no particular order.
@@ -2248,16 +2320,13 @@ class DatabaseService:
         session: Session,
         schema: ItemSchema,
         batch: UUID | Batch | DatabaseBatch,
-        only_non_selected=False,
     ):
         if isinstance(batch, (Batch, DatabaseBatch)):
             batch = batch.uid
-        query = select(DatabaseItem)
         query = self._items_query(
             select(DatabaseItem),
             schema=schema,
             batch_uid=batch,
-            selected=False if only_non_selected else None,
         )
 
         for item in session.scalars(query):

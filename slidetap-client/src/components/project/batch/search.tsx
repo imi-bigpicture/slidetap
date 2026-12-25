@@ -12,7 +12,8 @@
 //    See the License for the specific language governing permissions and
 //    limitations under the License.
 
-import { Stack, TextField } from '@mui/material'
+import { TabContext, TabList, TabPanel } from '@mui/lab'
+import { Alert, Stack, Tab, TextField } from '@mui/material'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
 import DialogActions from '@mui/material/DialogActions'
@@ -21,7 +22,7 @@ import DialogContentText from '@mui/material/DialogContentText'
 import DialogTitle from '@mui/material/DialogTitle'
 import Grid from '@mui/material/Grid'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import React, { useState, type ReactElement } from 'react'
+import React, { useCallback, useState, type ReactElement } from 'react'
 import { useProjectActions } from 'src/contexts/project_actions/project_actions_context'
 import { Batch } from 'src/models/batch'
 import { BatchStatus } from 'src/models/batch_status'
@@ -30,6 +31,8 @@ import { queryKeys } from 'src/services/query_keys'
 import MetadataSearchItemsTable, {
   SEARCH_ITEMS_QUERY_KEY,
 } from 'src/components/project/batch/metadata_search_items_table'
+import ConflictsTable from 'src/components/project/batch/conflicts_table'
+import { useBatchConflicts } from 'src/hooks/use_batch_conflicts'
 
 const FILTER_FILE_EXTENSIONS = '.json, .xls, .xlsx'
 
@@ -43,6 +46,23 @@ function Search({ batch }: SearchProps): ReactElement {
   const [dialogOpen, setDialogOpen] = React.useState(false)
   // Refused for a project on a root schema the metadata import does not support.
   const { edit: canSearch } = useProjectActions()
+  // The search results that depend on items deleted in other batches, to be
+  // restored or deleted before the batch is curated.
+  const batchConflicts = useBatchConflicts(batch)
+  const conflicts = batchConflicts.length
+  // The tab the reader chose, if any. Until they choose, the conflicts are
+  // shown while there are any. Forgotten when the conflicts appear or are all
+  // decided, so that each of those shows what it is about.
+  const [chosenTab, setChosenTab] = useState<string | null>(null)
+  const [previousConflicts, setPreviousConflicts] = useState(conflicts)
+  if (conflicts !== previousConflicts) {
+    setPreviousConflicts(conflicts)
+    if (conflicts === 0 || previousConflicts === 0) {
+      setChosenTab(null)
+    }
+  }
+  const tab = chosenTab ?? (conflicts > 0 ? 'conflicts' : 'results')
+  const showConflicts = useCallback(() => setChosenTab('conflicts'), [])
 
   const handleFileChange = (e: React.FormEvent<HTMLInputElement>): void => {
     const files = (e.target as HTMLInputElement).files
@@ -68,6 +88,9 @@ function Search({ batch }: SearchProps): ReactElement {
       // it keeps showing the list from before the document was handed in.
       void queryClient.invalidateQueries({
         queryKey: SEARCH_ITEMS_QUERY_KEY(batch.uid),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.batch.conflicts(batch.uid),
       })
     },
   })
@@ -98,6 +121,22 @@ function Search({ batch }: SearchProps): ReactElement {
       {/* <Grid size={{ xs: 12 }}>
         <StepHeader title="Search" description="Parse search document" />
       </Grid> */}
+      {conflicts > 0 && (
+        <Grid size={{ xs: 12 }}>
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={showConflicts}>
+                Show
+              </Button>
+            }
+          >
+            {`${conflicts} search result${
+              conflicts === 1 ? ' depends' : 's depend'
+            } on items deleted in other batches. Restore restores what a search result depends on, with the items that depend on it. Delete deletes the search result, and what it depends on stays deleted. A restored item moves into this batch, unless something in its own batch still depends on it.`}
+          </Alert>
+        </Grid>
+      )}
       <Grid size={{ xs: 4 }}>
         <Stack spacing={1}>
           <Stack direction="row" spacing={1}>
@@ -124,7 +163,26 @@ function Search({ batch }: SearchProps): ReactElement {
         </Stack>
       </Grid>
       <Grid size={{ xs: 12 }}>
-        <MetadataSearchItemsTable batchUid={batch.uid} />
+        <TabContext value={tab}>
+          <TabList onChange={(_, newValue) => setChosenTab(newValue as string)}>
+            <Tab value="results" label="Search results" />
+            <Tab value="conflicts" label={`Conflicts (${conflicts})`} />
+          </TabList>
+          <TabPanel value="results" keepMounted style={{ padding: 0 }}>
+            <MetadataSearchItemsTable
+              batchUid={batch.uid}
+              conflicts={batchConflicts}
+              onShowConflicts={showConflicts}
+            />
+          </TabPanel>
+          <TabPanel value="conflicts" style={{ padding: 0 }}>
+            <ConflictsTable
+              batch={batch}
+              conflicts={batchConflicts}
+              canDecide={canSearch}
+            />
+          </TabPanel>
+        </TabContext>
       </Grid>
       <Dialog
         open={dialogOpen}

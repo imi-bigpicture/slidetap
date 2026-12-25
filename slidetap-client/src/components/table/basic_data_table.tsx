@@ -39,6 +39,7 @@ interface BasicDataTableProps<T extends { uid: string }> {
    * Given what is shown where that matters: the rows the reader is looking at,
    * filtered and sorted. Passing plain elements is still the usual case. */
   topBarActions?: ReactElement[] | ((context: ToolbarContext<T>) => ReactElement[])
+  density?: 'compact' | 'comfortable'
 }
 
 /**
@@ -56,6 +57,7 @@ export function BasicDataTable<T extends { uid: string }>({
   isLoading,
   actions,
   topBarActions,
+  density,
 }: BasicDataTableProps<T>): ReactElement {
   const firstColumnId = columns[0]?.id ?? ''
 
@@ -105,6 +107,7 @@ export function BasicDataTable<T extends { uid: string }>({
     getRowId: (row) => row.uid,
     load: isLoading === true ? { status: 'loading' } : { status: 'ready' },
     selection: rowsSelectable === true ? {} : undefined,
+    density,
     defaultSort:
       firstColumnId === '' ? undefined : { id: firstColumnId, descending: false },
     toolbar: (context) => (

@@ -39,6 +39,12 @@ the relation allows describes the data; an image whose every slide is out of
 the project is not data anyone asked for. Selecting such an item likewise
 brings back what it hangs under when none of it is in.
 
+What is frozen stays out. It was taken out before its batch processed images,
+and an image brought back then would be one that was never processed. A
+selection that would bring it back leaves it out instead. What is out and
+locked only because its batch is locked is not left out: the selection
+reaches it and is refused.
+
 What the cascade does not do is keep the project valid. A selection that
 leaves an item short of what its schema asks is allowed, and the item is
 marked as not valid until a curator settles it, since a batch does not
@@ -187,8 +193,9 @@ class SelectionCascade:
     ) -> CascadeOutcome:
         """Put an item into the project with everything it cannot be in
         without, as far as the scope reaches. Returns what was selected, the
-        item first, in the order it happened, and what a curator had taken out
-        by name and the cascade therefore left out. Nothing is committed.
+        item first, in the order it happened, and what it left out: what a
+        curator had taken out by name, and what is frozen, which no scope
+        brings back. Nothing is committed.
 
         Asking for an item by name clears its mark, whether or not it was out;
         what the cascade brings back keeps its mark unless the scope says to
@@ -202,6 +209,11 @@ class SelectionCascade:
             step = queue.popleft()
             current = step.item
             if current.selected:
+                continue
+            if current.frozen:
+                # Taken out before its batch processed images, and kept out
+                # for good, whatever the scope.
+                kept_out.setdefault(current.uid, step)
                 continue
             if current.curator_excluded:
                 if not scope.override_curation:

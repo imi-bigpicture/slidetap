@@ -12,14 +12,12 @@
 //    See the License for the specific language governing permissions and
 //    limitations under the License.
 
-import { Link, LinearProgress, Stack, Tooltip, Typography } from '@mui/material'
+import { LinearProgress } from '@mui/material'
 import Button from '@mui/material/Button'
 import Grid from '@mui/material/Grid'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import React, { type ReactElement } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { ImageTable } from 'src/components/table/image_table'
-import { withSelectedBatch } from 'src/components/project/selected_batch'
 import { useError } from 'src/contexts/error/error_context'
 import { Action } from 'src/models/action'
 import { Batch } from 'src/models/batch'
@@ -33,6 +31,10 @@ import itemApi from 'src/services/api/item_api'
 import { queryKeys } from 'src/services/query_keys'
 import { useProjectActions } from '../../../contexts/project_actions/project_actions_context'
 import { useSchemaContext } from '../../../contexts/schema/schema_context'
+import { useBatchConflicts } from 'src/hooks/use_batch_conflicts'
+import ConflictsAlert from './conflicts_alert'
+import NonValidItemsTable from './non_valid_items_table'
+import RemovedItemsDialog from './removed_items_dialog'
 
 interface ProcessImagesProps {
   project: Project
@@ -42,9 +44,13 @@ interface ProcessImagesProps {
 function ProcessImages({ project, batch }: ProcessImagesProps): ReactElement {
   const preProcessImages = usePreProcessImages()
   return (
-    <Grid container spacing={1} sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}>
+    <Grid
+      container
+      spacing={1}
+      sx={{ justifyContent: 'flex-start', alignItems: 'flex-start' }}
+    >
       {batchIsReadyToProcess(batch.status, preProcessImages) ? (
-        <StartProcessImages batch={batch} />
+        <StartProcessImages project={project} batch={batch} />
       ) : (
         <ProcessImagesProgress project={project} batch={batch} />
       )}
@@ -55,15 +61,23 @@ function ProcessImages({ project, batch }: ProcessImagesProps): ReactElement {
 export default ProcessImages
 
 interface StartProcessImagesProps {
+  project: Project
   batch: Batch
 }
 
-function StartProcessImages({ batch }: StartProcessImagesProps): React.ReactElement {
+function StartProcessImages({
+  project,
+  batch,
+}: StartProcessImagesProps): React.ReactElement {
   const queryClient = useQueryClient()
-  const navigate = useNavigate()
   const [starting, setStarting] = React.useState(false)
+  const [confirmOpen, setConfirmOpen] = React.useState(false)
   // Refused for a project on a root schema the image pipeline does not support.
   const { edit: canProcessImages } = useProjectActions()
+  // Refused by the server until they are decided: once processing starts,
+  // a frozen item can no longer be moved into this batch. Start is not shown
+  // until then, as what blocks it is listed in its place.
+  const conflicts = useBatchConflicts(batch)
   const validationQuery = useQuery({
     queryKey: queryKeys.batch.validation(batch.uid),
     queryFn: async () => {
@@ -87,57 +101,49 @@ function StartProcessImages({ batch }: StartProcessImagesProps): React.ReactElem
   if (validationQuery.data === undefined) {
     return <LinearProgress />
   }
-  const isNotValid = validationQuery.data === undefined || !validationQuery.data.valid
+  const isNotValid = !validationQuery.data.valid
+  const blocked = isNotValid || conflicts.length > 0
   return (
-    <Grid size={{ xs: 4 }}>
-      <Stack spacing={1}>
-        <Tooltip
-          title={
-            isNotValid ? 'Project contains items that are not yet valid' : undefined
-          }
-        >
-          <Stack>
-            <Button
-              disabled={isNotValid || starting || !canProcessImages}
-              onClick={handleStartProject}
-            >
-              Start
-            </Button>
-          </Stack>
-        </Tooltip>
-      </Stack>
-      {isNotValid && validationQuery.data !== undefined && (
-        <Stack spacing={1} direction="column" sx={{ mt: 1 }}>
-          <Typography>
-            Batch contains {validationQuery.data.nonValidItems.length} non valid items
-          </Typography>
-          <Stack
-            spacing={0.5}
-            direction="column"
-            sx={{ maxHeight: '40vh', overflowY: 'auto' }}
+    <>
+      {!blocked && (
+        <Grid size={{ xs: 4 }}>
+          <Button
+            disabled={starting || !canProcessImages}
+            onClick={() => setConfirmOpen(true)}
           >
-            {validationQuery.data.nonValidItems.map((item) => (
-              <Link
-                key={item.uid}
-                component="button"
-                underline="hover"
-                sx={{ textAlign: 'left' }}
-                onClick={() =>
-                  navigate(
-                    withSelectedBatch(
-                      `/project/${batch.projectUid}/curate_batch?openItem=${item.uid}`,
-                      batch.uid,
-                    ),
-                  )
-                }
-              >
-                {item.identifier}
-              </Link>
-            ))}
-          </Stack>
-        </Stack>
+            Start
+          </Button>
+          {confirmOpen && (
+            <RemovedItemsDialog
+              project={project}
+              batch={batch}
+              step="Post-process"
+              onConfirm={handleStartProject}
+              onClose={() => setConfirmOpen(false)}
+            />
+          )}
+        </Grid>
       )}
-    </Grid>
+      {conflicts.length > 0 && (
+        <Grid size={{ xs: 12 }}>
+          <ConflictsAlert
+            batch={batch}
+            conflicts={conflicts}
+            step="Post-process"
+            canDecide={canProcessImages}
+          />
+        </Grid>
+      )}
+      {isNotValid && (
+        <Grid size={{ xs: 12 }}>
+          <NonValidItemsTable
+            batch={batch}
+            items={validationQuery.data.nonValidItems}
+            step="Post-process"
+          />
+        </Grid>
+      )}
+    </>
   )
 }
 

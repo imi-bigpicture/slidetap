@@ -116,8 +116,10 @@ export interface ServerSide {
   onPaginationChange: (pagination: PaginationState) => void
 }
 
-export interface SelectionOptions {
+export interface SelectionOptions<T extends RowData> {
   onChange?: (rowIds: string[]) => void
+  /** Whether a row can be ticked. Every row can when not given. */
+  canSelect?: (row: T) => boolean
 }
 
 export interface DataTableOptions<T extends RowData> {
@@ -126,7 +128,7 @@ export interface DataTableOptions<T extends RowData> {
   getRowId: (row: T) => string
   load: LoadState
   server?: ServerSide
-  selection?: SelectionOptions
+  selection?: SelectionOptions<T>
   /** Rendered in the last column of each row. */
   rowActions?: (row: T) => ReactNode
   /** Rendered above the table, to the left of the filter controls. */

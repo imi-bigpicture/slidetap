@@ -737,7 +737,12 @@ export function ItemTable({
       onPaginationChange: setPagination,
     },
     // No actions column: the row's actions live in the identifier hover panel.
-    selection: rowsSelectable === true ? {} : undefined,
+    // Among the deleted items, a locked one can not be restored: it was frozen
+    // as its batch started processing images, or its batch is locked.
+    selection:
+      rowsSelectable === true
+        ? { canSelect: (item) => !(displayRecycled && item.locked) }
+        : undefined,
     toolbar: ({ selectedRowIds }) => {
       const selectedRowCount = selectedRowIds.length
       // The toolbar draws the bar itself, so this only ranges its own groups

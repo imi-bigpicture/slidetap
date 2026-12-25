@@ -28,30 +28,25 @@ from collections.abc import Callable
 from uuid import UUID
 
 import pytest
+from decoy import Decoy
 from slidetap_example import ExampleSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slidetap.application_policy import ApplicationPolicy
 from slidetap.database import (
+    DatabaseBatch,
     DatabaseItem,
     DatabaseReviewIssue,
     DatabaseSample,
 )
 from slidetap.model import (
     BatchCreate,
+    BatchStatus,
     Dataset,
     Project,
     ReviewIssueSource,
 )
-from slidetap.services import (
-    BatchService,
-    DatabaseService,
-    ReviewService,
-    SchemaService,
-    ValidationService,
-    VerificationService,
-)
+from slidetap.services import BatchService, DatabaseService, SchemaService
 
 
 @pytest.fixture()
@@ -59,29 +54,6 @@ def schema_service(
     schema: ExampleSchema, schema_service_of: Callable[..., SchemaService]
 ) -> SchemaService:
     return schema_service_of(schema)
-
-
-@pytest.fixture()
-def batch_service(
-    schema_service: SchemaService,
-    stored_database_service: DatabaseService,
-) -> BatchService:
-    validation_service = ValidationService(
-        schema_service, stored_database_service, application_policy=ApplicationPolicy()
-    )
-    review_service = ReviewService(
-        schema_service,
-        validation_service,
-        stored_database_service,
-    )
-    return BatchService(
-        schema_service,
-        validation_service,
-        stored_database_service,
-        review_service,
-        VerificationService(schema_service, stored_database_service, review_service),
-        application_policy=ApplicationPolicy(),
-    )
 
 
 @pytest.fixture()
@@ -437,3 +409,86 @@ class TestDeleteItemsLeavesOtherBatchesAlone:
         with stored_database_service.get_session() as session:
             assert identifiers(session) == set()
             assert session.execute(select(DatabaseSample.sample_to_sample)).all() == []
+
+
+@pytest.mark.integration
+class TestHandingOverToABatchProcessingImages:
+    def test_item_nothing_selected_hangs_off_is_frozen(
+        self,
+        stored_database_service: DatabaseService,
+        batch_service: BatchService,
+        schema: ExampleSchema,
+        dataset: Dataset,
+        batches: tuple[UUID, UUID],
+    ):
+        # Arrange
+        first, second = batches
+        with stored_database_service.get_session() as session:
+            stored_database_service.get_batch(
+                session, first
+            ).status = BatchStatus.IMAGE_POST_PROCESSING_COMPLETE
+            patient = sample(
+                session, dataset.uid, second, schema.patient_schema_uid, "patient-1"
+            )
+            case = sample(
+                session,
+                dataset.uid,
+                first,
+                schema.case_schema_uid,
+                "case-a",
+                parents=[patient],
+            )
+            case.selected = False
+            session.commit()
+            patient_uid = patient.uid
+
+        # Act
+        batch_service.move_shared_items_to_other_batch(second)
+
+        # Assert
+        with stored_database_service.get_session() as session:
+            stored = stored_sample(session, patient_uid)
+            assert stored.batch_uid == first
+            assert not stored.selected
+            assert stored.frozen
+            assert stored.locked
+
+
+@pytest.mark.unittest
+class TestFreezesOnHandOver:
+    @pytest.mark.parametrize(
+        ("receiving_status", "holder_selected", "item_frozen", "expected"),
+        [
+            (BatchStatus.IMAGE_POST_PROCESSING_COMPLETE, False, False, True),
+            (BatchStatus.IMAGE_POST_PROCESSING_COMPLETE, True, False, False),
+            (BatchStatus.METADATA_SEARCH_COMPLETE, False, False, False),
+            (BatchStatus.IMAGE_POST_PROCESSING_COMPLETE, False, True, False),
+        ],
+        ids=[
+            "started-images-nothing-selected-under-it",
+            "something-selected-under-it",
+            "not-started-images",
+            "already-frozen",
+        ],
+    )
+    def test_frozen_when_images_started_and_nothing_selected_under_it(
+        self,
+        decoy: Decoy,
+        receiving_status: BatchStatus,
+        holder_selected: bool,
+        item_frozen: bool,
+        expected: bool,
+    ):
+        # Arrange
+        item = decoy.mock(cls=DatabaseItem)
+        decoy.when(item.frozen).then_return(item_frozen)
+        holder = decoy.mock(cls=DatabaseItem)
+        decoy.when(holder.selected).then_return(holder_selected)
+        receiving = decoy.mock(cls=DatabaseBatch)
+        decoy.when(receiving.status).then_return(receiving_status)
+
+        # Act
+        freezes = BatchService._freezes_on_hand_over(item, {holder}, receiving)
+
+        # Assert
+        assert freezes == expected

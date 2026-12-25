@@ -157,6 +157,10 @@ class DatabaseItem(Base, Generic[ItemType]):
         Enum(ItemValueType), index=True
     )
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    frozen: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """The item was out of the project when its batch started processing
+    images. It is locked, and stays out and locked, also when the batch is
+    reopened."""
     review_status: Mapped[ReviewStatus] = mapped_column(
         Enum(ReviewStatus),
         default=ReviewStatus.NOT_REVIEWED,
@@ -404,6 +408,7 @@ class DatabaseObservation(DatabaseItem[Observation]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),
@@ -511,6 +516,7 @@ class DatabaseAnnotation(DatabaseItem[Annotation]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),
@@ -805,6 +811,7 @@ class DatabaseImage(DatabaseItem[Image]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes
                 and self.valid_relations
@@ -1112,6 +1119,7 @@ class DatabaseSample(DatabaseItem[Sample]):
             name=self.name,
             pseudonym=self.pseudonym,
             selected=self.selected,
+            locked=bool(self.locked),
             valid=(
                 self.valid_attributes and self.valid_relations and self.valid_pseudonym
             ),
