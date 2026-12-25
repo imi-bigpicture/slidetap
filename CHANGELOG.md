@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - 2026-12-25
 
+### Breaking changes
+
+- `MapperSetUp.from_container()` is removed: create `MapperSetUp` with the `MapperService` and `MapperMigrationService`.
+
 ### Added
 
 - A `slidetap` command with the groups `db`, `mappers`, `project`, `batch`, `item` and `task`, plus groups that applications add through the `slidetap.cli` entry point. Exit codes: 0 done, 1 failed, 2 usage error, 3 refused by SlideTap, 4 timed out. `slidetap-db` and `slidetap-mappers` still work.
